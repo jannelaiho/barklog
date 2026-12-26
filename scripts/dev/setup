@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Installs everything needed to develop barklog into .venv. Safe to run again.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+if [ ! -x .venv/bin/python ]; then
+  python="${PYTHON:-python3}"
+  "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || {
+    echo "barklog needs Python 3.11 or newer. Set PYTHON=/path/to/python3.11 and run this again." >&2
+    exit 1
+  }
+  "$python" -m venv .venv
+fi
+.venv/bin/python -m pip install --quiet --disable-pip-version-check \
+  -e '.[dev]' -c scripts/dev/constraints.txt
+echo "Ready. Now run scripts/dev/check"

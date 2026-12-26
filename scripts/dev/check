@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# The one check command: format, lint, types, tests, build. CI runs exactly this.
+#   scripts/dev/check         everything
+#   scripts/dev/check --fix   apply formatting and safe lint fixes first
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+[ -x .venv/bin/ruff ] || { echo "Run scripts/dev/setup first." >&2; exit 1; }
+export PATH="$PWD/.venv/bin:$PATH"
+
+# ruff and mypy skip files without .py unless they are named.
+code=(. scripts/dev/flow)
+
+step() { echo; echo "== $*"; }
+
+if [ "${1:-}" = "--fix" ]; then
+  ruff check --fix "${code[@]}"
+  ruff format "${code[@]}"
+fi
+
+step format
+ruff format --check "${code[@]}"
+step lint
+ruff check "${code[@]}"
+step types
+mypy
+mypy --strict scripts/dev/flow
+step tests
+# Without the model the sound tests skip themselves, and a pass would mean little.
+python -c 'from barklog.classify import download_model; download_model()'
+python -m pytest -q
+step build
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+python -m pip wheel --quiet --disable-pip-version-check --no-deps -w "$out" .
+ls "$out"
+
+echo; echo "All checks passed."

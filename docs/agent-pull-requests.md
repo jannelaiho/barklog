@@ -1,0 +1,76 @@
+# Issues, reviews and merging
+
+`scripts/dev/flow` does each step and refuses when a rule isn't met. The refusal says what to
+do next. It uses `gh`, which must be signed in.
+
+## Issue
+
+Copy `.github/ISSUE_TEMPLATE/spec.md` without the part between the `---` lines, fill it in, and
+search the open issues for a duplicate.
+
+```
+scripts/dev/flow issue --title "..." --type bug --priority p2 --body-file issue.md
+```
+
+Types are bug, feature, docs and chore. `p1` means people lose data, privacy or the ability to
+use barklog, `p2` is normal, `p3` can wait.
+
+## Pull request
+
+Fill in `.github/pull_request_template.md`. "Not verified" must be honest: "not tried on a real
+Pi" is useful, silence is misleading.
+
+```
+scripts/dev/flow pr --issue 12 --title "..." --body-file pr.md
+```
+
+This pushes the branch and opens a draft. It refuses commits that carry a personal email
+address, and warns when another open pull request changes the same files.
+
+## Review
+
+Give this to a fresh agent that had no part in the change:
+
+> Run `scripts/dev/flow review <number>` and review that exact commit. You had no part in
+> writing it. Find what is wrong; don't confirm that it is fine. Read the code before the
+> summary, and judge it against `CLAUDE.md`. Look for wrong conditions, missed cases, state that
+> is never reset, silent failures, broken old logs, audio or personal details leaking, and tests
+> that can't fail. Check that "Not verified" is honest. Don't fix, merge or rerun the tests.
+> For each finding say blocking or non-blocking, where, what is wrong and what triggers it. No
+> style remarks. Post the verdict yourself.
+
+Blocking means a fault that a user or developer would hit, a broken rule from `CLAUDE.md`, a
+test that doesn't test what it claims, or a false statement about what was checked.
+
+The verdict file has these lines, followed by the findings:
+
+```
+Reviewer: <who>, with no part in writing this change.
+Scope: full | changes since <commit>
+Checked: <one sentence>
+Not checked: <one sentence>
+```
+
+```
+scripts/dev/flow review 13 --commit <full id> --verdict clean --body-file review.md
+```
+
+The verdict is `clean` or `blocking`. After a fix, the reviewer reads what changed and posts a
+new verdict. The author never writes one. Get a second review for changes to stored data
+or privacy.
+
+## Merge
+
+Mark the draft ready on GitHub, or in a cloud agent session with
+`gh api -X POST repos/jannelaiho/barklog/pulls/13/ccr/ready_for_review`. Then:
+
+```
+scripts/dev/flow merge 13 --dry-run
+scripts/dev/flow merge 13
+```
+
+It squashes and merges only if the pull request names its issue, is up to date with `main`, has
+passing CI, and has a review with no blocking findings on its newest commit.
+
+Changes to `.github/workflows/` or `scripts/dev/` wait for the owner. Once they have said yes to
+that pull request, add `--owner-approved`.

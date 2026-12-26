@@ -98,10 +98,8 @@ month of use.
 ## Development
 
 ```
-pip install -e '.[dev]'
-pytest
-ruff check . && ruff format --check .
-mypy
+scripts/dev/setup    # installs into .venv
+scripts/dev/check    # format, lint, types, tests, build
 ```
 
 MIT licence. The YAMNet model is downloaded from Google on first use and is not part of this
