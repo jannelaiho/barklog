@@ -387,7 +387,7 @@ def test_reviewed_commit_and_newest_main_are_fetched(
 ) -> None:
     flow.git("push", "-q", "origin", "topic")
     other = repo.work.parent / "other"
-    flow.git("clone", "-q", "--single-branch", "-b", "main", str(repo.origin), str(other))
+    flow.git("clone", "-q", "--single-branch", "-b", "main", f"file://{repo.origin}", str(other))
     repo.move_main({"other.txt": b"2\n"})
     # The branch was redone on the newer main, so the reviewed commit is no part of it.
     flow.git("reset", "-q", "--hard", "main")
@@ -395,6 +395,8 @@ def test_reviewed_commit_and_newest_main_are_fetched(
     flow.git("push", "-q", "--force", "origin", "topic")
     monkeypatch.chdir(other)
     flow.fetch(head)
+    with pytest.raises(flow.Refused):
+        flow.git("cat-file", "-e", repo.seen)  # not here yet, so covers has to fetch it
     assert flow.covers(repo.seen, head)
 
 
@@ -451,6 +453,33 @@ def test_pull_request_that_opens_also_passes_the_issue_rule_of_merge(
     if opened:
         assert writes[0]["draft"] and writes[0]["head"] == "topic"
         assert problems(pull={"body": writes[0]["body"]}) == []
+
+
+@pytest.mark.parametrize(
+    ("email", "issue", "expected"),
+    [
+        ("person@example.com", "open", "not no-reply"),
+        ("noreply@github.com", "closed", "is closed"),
+    ],
+)
+def test_pull_request_is_refused_before_anything_is_pushed(
+    email: str,
+    issue: str,
+    expected: str,
+    repo: Repository,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    flow.git("config", "user.email", email)
+    repo.commit({"other.txt": b"2\n"})
+    body = tmp_path / "pr.md"
+    body.write_text("Closes #3\n" + "".join(f"{part}\nWritten.\n" for part in flow.PR_HEADINGS))
+    monkeypatch.setattr(flow, "api", lambda path: {"state": issue})
+    arguments = ["pr", "--issue", "3", "--title", "fix: a thing", "--body-file", str(body)]
+    assert flow.main(arguments) == 1
+    assert expected in capsys.readouterr().err
+    assert flow.git("ls-remote", "--heads", "origin", "topic") == ""
 
 
 def comment(text: str, who: str = "OWNER") -> dict[str, Any]:

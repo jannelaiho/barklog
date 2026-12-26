@@ -169,10 +169,13 @@ def covers(seen: str, head: str) -> bool:
     main = git("merge-base", f"origin/{BASE}", head)
     merge = attempt("git", "merge-tree", "--write-tree", main, seen)
     if merge.returncode == 1:
-        return False  # A conflict: someone solved it by hand.
+        return False  # A conflict that someone solved by hand. Both commits exist, see above.
     if merge.returncode != 0:
         # Not knowing is not a no: an older verdict must not count in its place.
-        raise Refused(f"git can't compare {seen[:9]} with {head[:9]}: {merge.stderr.strip()[:400]}")
+        raise Refused(
+            f"git can't compare {seen[:9]} with {head[:9]}: {merge.stderr.strip()[:400]}. "
+            "It needs git 2.38 or newer, and the full history: git fetch --unshallow"
+        )
     return merge.stdout.strip() == git("rev-parse", f"{head}^{{tree}}")
 
 
