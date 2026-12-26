@@ -73,9 +73,16 @@ without conflicts: the helper repeats that merge and compares every file. After 
 reviewer reads what changed and posts a new verdict. The author never writes one.
 
 One blocking verdict stops the merge until the change is different, whatever other reviewers say
-about the same commit. If a finding turns out to be wrong, or was only about the pull request's
-text and that is fixed, its reviewer edits that review. Get a second review for changes to stored
-data or privacy.
+about the same commit. Get a second review for changes to stored data or privacy.
+
+**A finding that was wrong,** or was only about the pull request's text and that is fixed: a new
+verdict doesn't help, because the commit is the same. The reviewer edits the blocking review, or a
+fresh reviewer does if the first one is gone. Never the author. Keep the finding, say why it no
+longer holds, and change the line to `Verdict: no blocking findings`:
+
+```
+gh api -X PUT repos/jannelaiho/barklog/pulls/13/reviews/<review id> -F body=@review.md
+```
 
 ## Merge
 

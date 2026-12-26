@@ -413,7 +413,10 @@ def merge_problems(
     if verdict is None:
         problems.append(f"No independent review of {head[:9]}. Have a fresh agent review it.")
     elif verdict != CLEAN:
-        problems.append("A review has blocking findings. Fix them and get a new verdict.")
+        problems.append(
+            "A review has blocking findings. Fix them and get a new verdict. If the code needn't "
+            "change, see 'A finding that was wrong' in docs/agent-pull-requests.md."
+        )
     ran = {check["name"] for check in checks if check["conclusion"] != "skipped"}
     missing = [name for name in REQUIRED_CHECKS if name not in ran]
     if missing:
