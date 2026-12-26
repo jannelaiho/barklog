@@ -39,6 +39,9 @@ This file loads on every call. Keep it short and put details in the docs below.
   what can't be undone, costs money, reaches other people, changes CI, release or permission
   settings, or changes the goal.
 - When only the owner can do a step, offer "Done", "Skip" and "Other", with exact steps and links.
+- Ask the moment you need the owner, with a notification if your tool can send one, also when they
+  are away. Never save a question for a summary, the end of the task or other questions. If you
+  can't reach them yourself, pass it on at once. Send what doesn't need them silently.
 - No answer? Label the issue `needs owner`, park it and do other work.
 - Short, plain language, result first, with a link. Say what an issue is about, not only its
   number. Test it yourself and say what you could not try.

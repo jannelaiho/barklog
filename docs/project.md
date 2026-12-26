@@ -42,5 +42,10 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
 - 2026-12-26: GitHub can't check for the independent review. It would need a status that only the
   merge helper sets, and agents have no access to set one. So this rule holds only because
   everyone merges with the helper.
-- 2026-12-26: the owner's agent blueprint, which these rules come from, stays out of this
-  repository. Agents in the owner's project find it in the project files.
+- 2026-12-27: these rules follow version 2.2, stage 1, of the owner's
+  [agent blueprint](https://github.com/jannelaiho/agent-blueprint), without a copy of it here. To
+  take in a newer version, compare it with 2.2 and carry over by hand what is useful. Don't run its
+  `apply.sh`: it adds scripts that do the same as `scripts/dev/flow`.
+- 2026-12-27: a review stays valid after taking in a newer `main` only if repeating that merge gives
+  exactly the same files. Comparing the text of the change without line numbers, as the blueprint
+  does in 2.2, misses code moved to a similar place.
