@@ -33,6 +33,7 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   checks for one. Getting the second is up to the author.
 - **Models:** the strongest for design, hard faults and reviews, a cheaper one for searches and
   simple edits.
+- **Backlog:** when out of work, agents take the next issue in the order of issue 20, without asking.
 - **Costs:** none without the owner's yes.
 
 ## Later decisions

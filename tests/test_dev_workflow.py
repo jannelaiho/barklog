@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.machinery
 import importlib.util
 import os
@@ -140,8 +141,9 @@ def test_each_rule_refuses(change: dict[str, Any], expected: str) -> None:
     assert expected in found[0]
 
 
-def test_newer_clean_verdict_replaces_blocking_one() -> None:
-    assert problems(reviews=[review(flow.CLEAN, at="2"), review(flow.BLOCKING, at="1")]) == []
+def test_clean_verdict_does_not_replace_a_blocking_one_on_the_same_commit() -> None:
+    both = [review(flow.CLEAN, at="2"), review(flow.BLOCKING, at="1")]
+    assert "blocking findings" in problems(reviews=both)[0]
 
 
 def test_owner_can_approve_workflow_changes() -> None:
@@ -343,9 +345,50 @@ def test_newer_main_keeps_the_review(repo: Repository) -> None:
     assert head != repo.seen
     assert flow.covers(repo.seen, head)
     old = review(flow.CLEAN, commit=repo.seen)
-    assert flow.latest_verdict([old], head) == flow.CLEAN
+    assert flow.verdict_on([old], head) == flow.CLEAN
     newer = review(flow.BLOCKING, commit=head, at="2")
-    assert flow.latest_verdict([old, newer], head) == flow.BLOCKING
+    assert flow.verdict_on([old, newer], head) == flow.BLOCKING
+
+
+@pytest.mark.parametrize("first", [flow.CLEAN, flow.BLOCKING])
+def test_a_clean_verdict_never_hides_a_blocking_one(first: str) -> None:
+    second = flow.BLOCKING if first == flow.CLEAN else flow.CLEAN
+    both = [review(first, commit=HEAD, at="1"), review(second, commit=HEAD, at="2")]
+    assert flow.verdict_on(both, HEAD) == flow.BLOCKING
+
+
+def test_a_blocking_verdict_ends_with_the_fix(repo: Repository) -> None:
+    head = repo.commit({"other.txt": b"2\n"})
+    both = [review(flow.BLOCKING, commit=repo.seen, at="1"), review(flow.CLEAN, commit=head)]
+    assert flow.verdict_on(both, head) == flow.CLEAN
+
+
+def test_shallow_copy_says_how_to_get_the_history(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head = repo.commit({"other.txt": b"2\n"})
+    flow.git("push", "-q", "origin", "topic")
+    repo.move_main({"new.txt": b"1\n"})
+    copy = tmp_path / "copy"
+    flow.run("git", "clone", "-q", "--depth", "1", f"file://{repo.origin}", str(copy))
+    monkeypatch.chdir(copy)
+    flow.git("fetch", "-q", "--depth", "1", "origin", "topic")
+    with pytest.raises(flow.Refused, match="--unshallow"):
+        flow.covers(repo.seen, head)
+
+
+def test_pull_request_looks_at_the_committer_too(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "someone@example.com")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "noreply@github.com")
+    repo.commit({"other.txt": b"2\n"})
+    text = tmp_path / "body.md"
+    text.write_text("".join(f"{part}\nCloses #7\n" for part in flow.PR_HEADINGS))
+    monkeypatch.setattr(flow, "api", lambda path, *rest: {"state": "open"})
+    args = argparse.Namespace(issue=7, title="fix: x", body_file=str(text))
+    with pytest.raises(flow.Refused, match="email"):
+        flow.cmd_pr(args)
 
 
 @pytest.mark.parametrize("case", ["edit", "hidden", "moved", "line ends", "not text", "mode"])
@@ -405,15 +448,19 @@ def test_failure_to_compare_never_falls_back_to_an_older_verdict(repo: Repositor
     lost = review(flow.BLOCKING, commit=OLD, at="2")
     head = repo.commit({"other.txt": b"2\n"})
     with pytest.raises(flow.Refused, match="fetch"):
-        flow.latest_verdict([older, lost], head)
+        flow.verdict_on([older, lost], head)
 
 
 def test_git_too_old_to_compare_says_so(repo: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
     head = repo.commit({"other.txt": b"2\n"})
-    monkeypatch.setattr(
-        flow, "attempt", lambda *args: subprocess.CompletedProcess(args, 129, "", "usage")
-    )
-    monkeypatch.setattr(flow, "git", lambda *args: "x")
+    attempt = flow.attempt
+
+    def old_git(*args: str, stdin: str | None = None) -> Any:
+        if "merge-tree" in args:
+            return subprocess.CompletedProcess(args, 129, "", "usage")
+        return attempt(*args, stdin=stdin)
+
+    monkeypatch.setattr(flow, "attempt", old_git)
     with pytest.raises(flow.Refused, match="can't compare"):
         flow.covers(repo.seen, head)
 

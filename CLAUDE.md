@@ -38,7 +38,7 @@ This file loads on every call. Keep it short and put details in the docs below.
 - Ask only what you can't find out. When mostly sure, decide and say so afterwards. Ask first about
   what can't be undone, costs money, reaches other people, changes CI, release or permission
   settings, or changes the goal.
-- When only the owner can do a step, offer "Done", "Skip" and "Other", with exact steps and links.
+- When only the owner can do a step, offer "Done", "Leave it" and "Other", with exact steps and links.
 - Ask the moment you need the owner, with a notification if your tool can send one, also when they
   are away. Never save a question for a summary, the end of the task or other questions. If you
   can't reach them yourself, pass it on at once. Send what doesn't need them silently.

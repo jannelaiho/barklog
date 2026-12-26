@@ -69,9 +69,13 @@ scripts/dev/flow review 13 --commit <full id> --verdict clean --body-file review
 ```
 
 The verdict is `clean` or `blocking`. It stays valid when the branch only takes in a newer `main`
-without conflicts: the helper repeats that merge and compares every file. After a fix, the reviewer reads what changed and posts a
-new verdict. The author never writes one. Get a second review for changes to stored data
-or privacy.
+without conflicts: the helper repeats that merge and compares every file. After a fix, the
+reviewer reads what changed and posts a new verdict. The author never writes one.
+
+One blocking verdict stops the merge until the change is different, whatever other reviewers say
+about the same commit. If a finding turns out to be wrong, or was only about the pull request's
+text and that is fixed, its reviewer edits that review. Get a second review for changes to stored
+data or privacy.
 
 ## Merge
 
