@@ -377,6 +377,96 @@ def test_shallow_copy_says_how_to_get_the_history(
         flow.covers(repo.seen, head)
 
 
+def commit_as(monkeypatch: pytest.MonkeyPatch, who: str, name: str, email: str) -> None:
+    monkeypatch.setenv(f"GIT_{who}_NAME", name)
+    monkeypatch.setenv(f"GIT_{who}_EMAIL", email)
+
+
+@pytest.mark.parametrize("who", ["AUTHOR", "COMMITTER"])
+@pytest.mark.parametrize(
+    ("name", "email"), [("Claude", "1+x@users.noreply.github.com"), ("x", "noreply@anthropic.com")]
+)
+def test_pull_request_refuses_commits_by_an_ai(
+    who: str,
+    name: str,
+    email: str,
+    repo: Repository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commit_as(monkeypatch, who, name, email)
+    repo.commit({"other.txt": b"2\n"})
+    text = tmp_path / "body.md"
+    text.write_text("".join(f"{part}\nCloses #7\n" for part in flow.PR_HEADINGS))
+    monkeypatch.setattr(flow, "api", lambda path, *rest: {"state": "open"})
+    args = argparse.Namespace(issue=7, title="fix: x", body_file=str(text))
+    with pytest.raises(flow.Refused, match="credits an AI"):
+        flow.cmd_pr(args)
+    assert flow.git("ls-remote", "--heads", "origin", "topic") == ""
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Co-Authored-By: Claude Opus <noreply@example.com>",
+        "Claude-Session: https://example.com",
+        "Generated with [Claude Code](https://claude.com/claude-code)",
+        "See https://claude.ai/code/session_1",
+    ],
+)
+def test_lines_about_an_ai_or_a_session_are_refused_in_commits(line: str) -> None:
+    with pytest.raises(flow.Refused, match="credits an AI"):
+        flow.check_credits(f"x <1+x@users.noreply.github.com>\nFix a thing\n\n{line}\n")
+
+
+def test_ordinary_commits_pass() -> None:
+    message = "Update CLAUDE.md\n\nCo-authored-by: Kim <2+kim@users.noreply.github.com>"
+    flow.check_credits(f"x <1+x@users.noreply.github.com>\n{message}\n")
+
+
+PRIVATE_LINES = [
+    "https://claude.ai/code/session_1",
+    "[project thread](https://claude.ai/code/project/chan_1?thread=cmsg_1)",
+    "https://claude.ai/chat/1",
+    '<!-- claude-projects-attribution: {"github_login":"x"} -->',
+]
+
+
+@pytest.mark.parametrize("line", PRIVATE_LINES)
+def test_private_links_are_refused_in_texts(line: str, tmp_path: Path) -> None:
+    text = tmp_path / "body.md"
+    text.write_text(f"Goal: x{flow.FOOTER}")
+    flow.read_body(str(text), ())  # The plain footer holds no private link.
+    text.write_text(f"Goal: x\n{line}\n")
+    with pytest.raises(flow.Refused, match="private"):
+        flow.read_body(str(text), ())
+    assert "private" in problems(pull={"body": f"Closes #3\n{line}"})[0]
+
+
+def test_commit_on_main_gets_only_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[Any] = []
+
+    def api(path: str, method: str = "GET", payload: Any = None) -> Any:
+        if method == "PUT":
+            sent.append(payload)
+            return {"sha": HEAD}
+        if path.startswith("commits/"):
+            return commit("noreply@github.com")
+        if path.startswith("compare/"):
+            return {"behind_by": 0}
+        return {"head": {"sha": HEAD}, "merge_commit_sha": "c1", "title": "fix: a thing"}
+
+    monkeypatch.setattr(flow, "api", api)
+    monkeypatch.setattr(flow, "api_all", lambda path, key=None: [])
+    monkeypatch.setattr(flow, "fetch", lambda head: None)
+    monkeypatch.setattr(flow, "merge_problems", lambda *args: [])
+    monkeypatch.setattr(flow, "owner_reasons", lambda *args: [])
+    monkeypatch.setattr(flow, "wait_for_main", lambda sha: "done")
+    flow.cmd_merge(flow.parser().parse_args(["merge", "5"]))
+    assert sent[0]["commit_title"] == "fix: a thing (#5)"
+    assert sent[0]["commit_message"] == ""
+
+
 def test_pull_request_looks_at_the_committer_too(
     repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
