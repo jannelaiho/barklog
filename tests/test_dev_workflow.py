@@ -110,7 +110,9 @@ def test_ready_pull_request_has_no_problems() -> None:
         ({"trial_email": None}, "still working out"),
         ({"pull": {"mergeable": None}}, "still working out"),
         ({"pull": {"mergeable": False}}, "conflicts with main"),
-        ({"approved": OLD}, "yes was for bbbbbbbbb"),
+        ({"approved": OLD}, "ask the owner again"),
+        ({"approved": HEAD[:9]}, "Give the full id"),
+        ({"pull": {"mergeable": False}, "trial_email": None}, "conflicts with main"),
         ({"commits": [commit("person@example.com")]}, "not no-reply"),
         ({"pull": {"author_association": "CONTRIBUTOR"}}, "outside the project"),
         ({"files": [".github/workflows/check.yml"]}, "Ask the owner"),
@@ -230,6 +232,17 @@ def test_bold_text_and_labels_inside_a_section_are_content(tmp_path: Path) -> No
     body = tmp_path / "pr.md"
     body.write_text("## Checks\n**CI:** green\n\n## Known issues\n**None.**\n")
     flow.read_body(str(body), ("## Checks", "## Known issues"))
+
+
+def test_bold_text_inside_an_issue_part_is_content(tmp_path: Path) -> None:
+    body = tmp_path / "issue.md"
+    body.write_text("**Goal:**\n**Quiet nights.**\n\n**Acceptance checks**\n**Logs:** kept\n")
+    flow.read_body(str(body), flow.ISSUE_PARTS)
+
+
+def test_issue_labels_match_the_template() -> None:
+    template = (ROOT / ".github/ISSUE_TEMPLATE/spec.md").read_text()
+    assert tuple(re.findall(r"^\*\*[^*]+\*\*", template, re.MULTILINE)) == flow.ISSUE_LABELS
 
 
 def test_unfilled_verdict_form_is_refused(tmp_path: Path) -> None:

@@ -79,6 +79,9 @@ itself, with the address set in the pull request author's GitHub account. That a
 no-reply one only if "Keep my email addresses private" is on there. `flow merge` looks at GitHub's
 trial merge of the pull request and refuses if the address is personal.
 
+If a personal address was pushed anyway, tell the owner, then put the change on a new branch with
+new commits and open a new pull request.
+
 These wait for the owner. Once they have said yes to that pull request, add
 `--owner-approved <full commit id>`. The yes covers that commit only:
 

@@ -31,6 +31,15 @@ PRIORITIES = ("p1", "p2", "p3")
 # Each of these must be in the text, with something written under or after it.
 ISSUE_PARTS = ("**Goal:**", "**Acceptance checks**")
 PR_HEADINGS = ("## What changed", "## Checks", "## Not verified", "## Known issues")
+ISSUE_LABELS = (
+    *ISSUE_PARTS,
+    "**Approach:**",
+    "**Likely files:**",
+    "**Tests:**",
+    "**Risk:**",
+    "**Size:**",
+    "**Open questions:**",
+)
 REVIEW_PARTS = ("Reviewer:", "Scope:", "Checked:", "Not checked:")
 
 # The jobs in .github/workflows/check.yml. Each must have passed before a merge.
@@ -88,11 +97,12 @@ def part_text(body: str, part: str) -> str | None:
     if not start:
         return None
     # A part runs to the next one of its own kind, so bold text or a line like
-    # "Checked: yes" inside a section doesn't end that section.
+    # "Checked: yes" inside a section doesn't end that section. The labels of an
+    # issue are bold themselves, so there only the known labels end a part.
     if part.startswith("## "):
         following = r"^## "
     elif part.startswith("**"):
-        following = r"^(## |\*\*[^*\n]+\*\*)"
+        following = r"^(## |" + "|".join(re.escape(label) for label in ISSUE_LABELS) + ")"
     else:
         following = r"\n"
     rest = body[start.end() :]
@@ -301,7 +311,10 @@ def merge_problems(
     outside = pull["author_association"] not in TRUSTED
     # The yes covers one commit, or an author could push more after getting it.
     if approved and approved != head:
-        problems.append(f"The owner's yes was for {approved[:9]}, but it is now at {head[:9]}.")
+        problems.append(
+            f"The owner's yes was for {approved}, not for {head}. "
+            "Give the full id, or ask the owner again if the change is newer than their yes."
+        )
     for reason in owner_reasons(pull, files):
         if not approved:
             problems.append(f"{reason} Ask the owner, then add --owner-approved {head}.")
@@ -317,10 +330,10 @@ def merge_problems(
                 "GitHub would put a personal email address on the merge commit. The owner turns on "
                 "'Keep my email addresses private' at github.com/settings/emails; then push again."
             )
-    if pull["mergeable"] is None or not trial_email:
-        problems.append("GitHub is still working out whether it can merge. Try again in a minute.")
-    elif not pull["mergeable"]:
+    if pull["mergeable"] is False:
         problems.append(f"It conflicts with {BASE}. Merge origin/{BASE} in, resolve and push.")
+    elif pull["mergeable"] is None or not trial_email:
+        problems.append("GitHub is still working out whether it can merge. Try again in a minute.")
     return problems
 
 
