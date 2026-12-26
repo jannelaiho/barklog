@@ -191,7 +191,8 @@ def _read(path: Path) -> Iterator[np.ndarray]:
 
 def _wav(w: wave.Wave_read, path: Path) -> Iterator[np.ndarray]:
     missing = w.getnframes()
-    unknown = missing == 0xFFFFFFFF // 2  # written by programs that can't go back to fill it in
+    # Programs that can't go back to fill in the length write one near these limits.
+    unknown = any(abs(2 * missing - limit) <= 65536 for limit in (2**31, 2**32))
     while True:
         try:
             pcm = w.readframes(BLOCK)
@@ -211,10 +212,7 @@ def _wav(w: wave.Wave_read, path: Path) -> Iterator[np.ndarray]:
 
 def _ffmpeg(path: Path) -> Iterator[np.ndarray]:
     command = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path.absolute())]
-    # The output has no timestamps, so a damaged part that was dropped would move everything
-    # after it. async puts silence there instead, where the format has times of its own.
-    command += ["-af", "aresample=async=1", "-ac", "1", "-ar", str(SAMPLE_RATE)]
-    command += ["-f", "f32le", "-"]
+    command += ["-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"]
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError:
@@ -240,9 +238,11 @@ def _ffmpeg(path: Path) -> Iterator[np.ndarray]:
     if code:
         raise CaptureError(f"cannot read {path}: {message or f'ffmpeg failed with code {code}'}")
     if message:
+        # ffmpeg drops what it can't decode, and its raw output has no timestamps. Its filter that
+        # fills such gaps with silence takes gigabytes of memory for a long one.
         log.warning(
-            "parts of %s are damaged. Barks there are missed, and times after them may be too "
-            "early. ffmpeg says: %s",
+            "parts of %s are damaged. Barks there are missed, and barks after them may show a "
+            "time that is too early. ffmpeg says: %s",
             path,
             message,
         )
