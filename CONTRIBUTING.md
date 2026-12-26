@@ -4,6 +4,8 @@ Bug reports, ideas and pull requests are welcome.
 
 - **Something is wrong or missing:** open an issue. Say what you expected, what happened, and
   which computer and microphone you use. Please don't attach recordings from your home.
+- **It could leak sound, logs or access to a computer:** report it privately, as
+  [SECURITY.md](SECURITY.md) says.
 - **You have a fix:** open a pull request with a short description. For anything large, open an
   issue first so we can agree on the approach.
 

@@ -29,8 +29,8 @@ This file loads on every call. Keep it short and put details in the docs below.
 - Accuracy numbers in the docs come from a run of the evaluation tool, never from an estimate.
 - It must run on a Raspberry Pi 4 with Python 3.11. Weigh every new dependency against that.
 - Say plainly what has not been tried on real hardware.
-- Code that catches an error and carries on says so in the log, without anything that tells when
-  someone was home. A comment gives a reason that the code can't show.
+- Code that catches an error and carries on says so in the log, or a comment there says why it
+  needn't. The log never tells more than `docs/privacy.md` says. A comment gives a reason that the code can't show.
 
 ## Talking to the owner
 - Every question is a choice to pick: two to four options, what each leads to, a recommendation,
@@ -46,7 +46,8 @@ This file loads on every call. Keep it short and put details in the docs below.
 ## Never
 - Push to `main`, use the merge button, or loosen or go around the protection.
 - Delete, weaken, skip or retry a test, or stretch its timeout, to get a green run.
-- Try a refused step again in another form. Report it and wait.
+- Go around a no from the owner or a permission check. Report it and wait. (A refusal by
+  `scripts/dev/flow` says what to fix, so do that.)
 - Publish a release or package without the owner's yes. One yes covers one release.
 - Read, print or commit secrets, private recordings or the owner's personal details.
 - Put anything private in a commit, issue, pull request or review. This repository is public.
@@ -63,12 +64,13 @@ This file loads on every call. Keep it short and put details in the docs below.
    example with `barklog analyze tests/fixtures/dog.wav`.
 3. `scripts/dev/flow pr` opens a draft.
 4. A separate agent reviews it and posts the verdict. Never review your own work.
-5. Mark it ready, then `scripts/dev/flow merge`. Agents merge on their
+5. Before merging, file leftovers as issues, with a line in issue 20, and add new decisions to
+   `docs/project.md` in the same pull request.
+6. Mark it ready, then `scripts/dev/flow merge`. Agents merge on their
    own, except changes to `.github/workflows/` or `scripts/dev/` and pull requests from outside
    the project, which need the owner's yes.
-6. File leftovers as issues before merging, with a line in issue 20. A task is done when its change
-   is merged. An open pull request has active work or a named blocker written in it.
-7. Save a new decision in `docs/project.md`. Report the result and what was awkward.
+7. Report the result and what was awkward. A task is done when its change is merged. An open pull
+   request has active work or a named blocker written in it.
 
 ## Commands
 `scripts/dev/setup` · `scripts/dev/check` (`--fix` formats first) ·
