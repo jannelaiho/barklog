@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -11,7 +12,8 @@ from typing import Any
 
 import pytest
 
-SCRIPT = Path(__file__).parent.parent / "scripts" / "dev" / "flow"
+ROOT = Path(__file__).parent.parent
+SCRIPT = ROOT / "scripts" / "dev" / "flow"
 HEAD = "a" * 40
 OLD = "b" * 40
 
@@ -42,6 +44,16 @@ def review(verdict: str, commit: str = HEAD, at: str = "1", who: str = "OWNER") 
     }
 
 
+def ci(status: str = "completed", conclusion: str | None = "success") -> list[dict[str, Any]]:
+    return [
+        {"name": name, "status": status, "conclusion": conclusion} for name in flow.REQUIRED_CHECKS
+    ]
+
+
+def commit(email: str) -> dict[str, Any]:
+    return {"commit": {"author": {"email": email}, "committer": {"email": "noreply@github.com"}}}
+
+
 def problems(**change: Any) -> list[str]:
     """What stops a pull request that is ready except for `change`."""
     pull = {
@@ -50,11 +62,14 @@ def problems(**change: Any) -> list[str]:
         "body": "Closes #3",
         "base": {"ref": "main"},
         "head": {"sha": HEAD},
+        "author_association": "OWNER",
     }
     pull.update(change.pop("pull", {}))
     facts: dict[str, Any] = {
         "reviews": [review(flow.CLEAN)],
-        "checks": [{"name": "check", "status": "completed", "conclusion": "success"}],
+        "checks": ci(),
+        "commits": [commit("noreply@anthropic.com")],
+        "trial_email": "1+owner@users.noreply.github.com",
         "behind": 0,
         "files": ["README.md"],
         "owner_ok": False,
@@ -82,14 +97,18 @@ def test_ready_pull_request_has_no_problems() -> None:
         ({"reviews": [review(flow.CLEAN, who="NONE")]}, "No independent review"),
         ({"reviews": [review(flow.CLEAN), review(flow.BLOCKING, at="2")]}, "blocking findings"),
         ({"checks": []}, "CI has not run"),
+        ({"checks": ci()[:1]}, "CI has not run check (3.13)"),
+        ({"checks": ci(conclusion="skipped")}, "CI has not run"),
         (
-            {"checks": [{"name": "check", "status": "in_progress", "conclusion": None}]},
-            "still running",
+            {"checks": [{"name": "other", "status": "completed", "conclusion": "success"}]},
+            "CI has not run",
         ),
-        (
-            {"checks": [{"name": "check", "status": "completed", "conclusion": "failure"}]},
-            "ended as failure",
-        ),
+        ({"checks": ci()[:1] + ci("in_progress", None)[1:]}, "still running"),
+        ({"checks": ci()[:1] + ci(conclusion="failure")[1:]}, "ended as failure"),
+        ({"trial_email": "person@example.com"}, "on the merge commit"),
+        ({"trial_email": None}, "conflicts"),
+        ({"commits": [commit("person@example.com")]}, "not no-reply"),
+        ({"pull": {"author_association": "CONTRIBUTOR"}}, "outside the project"),
         ({"files": [".github/workflows/check.yml"]}, "Ask the owner"),
         ({"files": ["scripts/dev/flow"]}, "Ask the owner"),
     ],
@@ -116,15 +135,17 @@ def test_moving_a_guarded_file_away_still_needs_the_owner(monkeypatch: pytest.Mo
             "body": "Closes #3",
             "base": {"ref": "main"},
             "head": {"sha": HEAD},
+            "author_association": "OWNER",
+            "merge_commit_sha": "c1",
         },
+        "commits/c1": commit("noreply@github.com"),
         f"compare/main...{HEAD}": {"behind_by": 0},
     }
     lists = {
         "pulls/5/files": [{"filename": "old.yml", "previous_filename": ".github/workflows/c.yml"}],
         "pulls/5/reviews": [review(flow.CLEAN)],
-        f"commits/{HEAD}/check-runs": [
-            {"name": "check", "status": "completed", "conclusion": "success"}
-        ],
+        f"commits/{HEAD}/check-runs": ci(),
+        "pulls/5/commits": [commit("noreply@anthropic.com")],
     }
     monkeypatch.setattr(flow, "api", lambda path: answers[path])
     monkeypatch.setattr(flow, "api_all", lambda path, key=None: lists[path])
@@ -151,7 +172,7 @@ def test_verdict_on_an_old_commit_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     body = tmp_path / "review.md"
-    body.write_text("Scope: full\nChecked: code\nNot checked: hardware\n")
+    body.write_text("Reviewer: someone\nScope: full\nChecked: code\nNot checked: hardware\n")
     monkeypatch.setattr(flow, "api", lambda path: {"head": {"sha": HEAD}})
     args = flow.parser().parse_args(
         ["review", "5", "--commit", OLD, "--verdict", "clean", "--body-file", str(body)]
@@ -160,19 +181,50 @@ def test_verdict_on_an_old_commit_is_refused(
         flow.cmd_review(args)
 
 
-def test_unfilled_template_is_refused(tmp_path: Path) -> None:
-    body = tmp_path / "pr.md"
-    body.write_text("<!-- a note <kept as it is> -->\n## Checks\n<what ran, and the results>\n")
-    with pytest.raises(flow.Refused, match="what ran"):
-        flow.read_body(str(body), ("## Checks",))
-    body.write_text("<!-- a note <kept as it is> -->\n## Checks\nAll pass.\n")
-    assert "All pass." in flow.read_body(str(body), ("## Checks",))
+def test_outside_contributors_keep_their_own_email() -> None:
+    pull = {"author_association": "NONE"}
+    assert problems(pull=pull, commits=[commit("person@example.com")], owner_ok=True) == []
+
+
+def test_required_checks_are_the_jobs_ci_runs() -> None:
+    workflow = (ROOT / ".github/workflows/check.yml").read_text()
+    versions = re.search(r"python: \[(.*)\]", workflow)
+    assert versions is not None
+    jobs = tuple(f"check ({v})" for v in re.findall(r"[\d.]+", versions.group(1)))
+    assert jobs == flow.REQUIRED_CHECKS
+
+
+@pytest.mark.parametrize(
+    ("template", "parts"),
+    [
+        (".github/pull_request_template.md", flow.PR_HEADINGS),
+        (".github/ISSUE_TEMPLATE/spec.md", flow.ISSUE_PARTS),
+    ],
+)
+def test_shipped_templates_must_be_filled_in(
+    template: str, parts: tuple[str, ...], tmp_path: Path
+) -> None:
+    text = (ROOT / template).read_text()
+    body = tmp_path / "body.md"
+    # Leave out one part at a time: that one is refused.
+    for empty in parts:
+        filled = text
+        for part in parts:
+            if part != empty:
+                filled = filled.replace(part, f"{part}\nWritten.")
+        body.write_text(filled)
+        with pytest.raises(flow.Refused, match=re.escape(f"nothing under '{empty}'")):
+            flow.read_body(str(body), parts)
+    for part in parts:
+        text = text.replace(part, f"{part}\nWritten.")
+    body.write_text(text)
+    assert "Written." in flow.read_body(str(body), parts)
 
 
 def test_missing_section_is_refused(tmp_path: Path) -> None:
     body = tmp_path / "pr.md"
     body.write_text("## Checks\nAll pass.\n")
-    with pytest.raises(flow.Refused, match="## Not verified"):
+    with pytest.raises(flow.Refused, match="lacks '## What changed'"):
         flow.read_body(str(body), flow.PR_HEADINGS)
 
 

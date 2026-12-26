@@ -1,4 +1,5 @@
-# Same tool versions everywhere, so a new release can't turn checks red by itself.
+# Same check tools everywhere, so a new release of one can't turn checks red by itself.
+# What barklog itself needs is left open, as it is for users.
 mypy==2.5.0
 pytest==9.2.0
 ruff==0.17.8
