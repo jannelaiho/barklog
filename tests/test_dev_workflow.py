@@ -173,7 +173,7 @@ def test_verdict_on_an_old_commit_is_refused(
 ) -> None:
     body = tmp_path / "review.md"
     body.write_text("Reviewer: someone\nScope: full\nChecked: code\nNot checked: hardware\n")
-    monkeypatch.setattr(flow, "api", lambda path: {"head": {"sha": HEAD}})
+    monkeypatch.setattr(flow, "api", lambda path: {"head": {"sha": HEAD}, "base": {"sha": OLD}})
     args = flow.parser().parse_args(
         ["review", "5", "--commit", OLD, "--verdict", "clean", "--body-file", str(body)]
     )
