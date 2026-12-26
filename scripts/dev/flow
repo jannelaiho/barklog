@@ -72,8 +72,15 @@ class MainBroken(Exception):
     """The merge went through, but the checks on main did not pass."""
 
 
+def attempt(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    # File names needn't be valid text, and must not crash the helper.
+    return subprocess.run(
+        args, input=stdin, capture_output=True, text=True, errors="surrogateescape", check=False
+    )
+
+
 def run(*args: str, stdin: str | None = None) -> str:
-    result = subprocess.run(args, input=stdin, capture_output=True, text=True, check=False)
+    result = attempt(*args, stdin=stdin)
     if result.returncode != 0:
         detail = (result.stderr.strip() or result.stdout.strip())[:800]
         raise Refused(f"`{' '.join(args[:4])}` failed: {detail}")
@@ -158,14 +165,15 @@ def covers(seen: str, head: str) -> bool:
     """
     if seen == head:
         return True
-    try:
-        git("fetch", "-q", "origin", seen)
-        main = git("merge-base", f"origin/{BASE}", head)
-        # Fails when the merge has conflicts: a person or agent solved those by hand.
-        merged = git("merge-tree", "--write-tree", main, seen)
-        return merged == git("rev-parse", f"{head}^{{tree}}")
-    except Refused:
-        return False
+    git("fetch", "-q", "origin", seen)
+    main = git("merge-base", f"origin/{BASE}", head)
+    merge = attempt("git", "merge-tree", "--write-tree", main, seen)
+    if merge.returncode == 1:
+        return False  # A conflict: someone solved it by hand.
+    if merge.returncode != 0:
+        # Not knowing is not a no: an older verdict must not count in its place.
+        raise Refused(f"git can't compare {seen[:9]} with {head[:9]}: {merge.stderr.strip()[:400]}")
+    return merge.stdout.strip() == git("rev-parse", f"{head}^{{tree}}")
 
 
 # --- issue -----------------------------------------------------------------
@@ -381,7 +389,9 @@ def merge_problems(
             f"The checks on {BASE} are failing, see issue #{broken}. Wait until they pass. If this "
             f"is the repair, write 'Related to #{broken}', not 'Closes': the issue closes itself."
         )
-    if linked_issue(pull["body"]) is None and not repairs_main:
+    if not re.search(
+        r"\b(closes|fixes|resolves|related to) #\d", pull["body"] or "", re.IGNORECASE
+    ):
         problems.append("It names no issue. Add 'Closes #<number>' to its text.")
     try:
         check_title(pull["title"])
@@ -409,10 +419,13 @@ def merge_problems(
             problems.append(f"CI check '{check['name']}' ended as {check['conclusion']}. Fix it.")
     outside = pull["author_association"] not in TRUSTED
     # The yes covers what the owner saw, or an author could push more after getting it.
-    if approved and not covers(approved, head):
+    if approved and not re.fullmatch(r"[0-9a-f]{40}", approved):
+        # A branch name or HEAD would also stand for whatever is pushed later.
+        problems.append("Give --owner-approved the full id of the commit that the owner saw.")
+    elif approved and not covers(approved, head):
         problems.append(
-            f"The owner's yes was for {approved}, and {head} is a different change. "
-            "Give the full commit id, or ask the owner again if something was changed since."
+            f"The owner's yes was for {approved[:9]}, and {head[:9]} is a different change. "
+            "Ask the owner again."
         )
     for reason in owner_reasons(pull, files):
         if not approved:
