@@ -51,6 +51,7 @@ REQUIRED_CHECKS = ("check (3.11)", "check (3.13)")
 CLEAN = "Verdict: no blocking findings"
 BLOCKING = "Verdict: blocking findings"
 TITLE = re.compile(r"^(feat|fix|refactor|perf|test|docs|chore|build|ci|revert)!?: \S")
+CI_USER = "github-actions[bot]"
 BROKEN_MAIN = "Urgent: the checks failed on main"
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 
@@ -141,24 +142,30 @@ def check_title(title: str) -> None:
         )
 
 
-def change_id(head: str, cwd: Path | None = None) -> str:
-    """Names the content of a change. Taking in a newer main without conflicts keeps
-    the id, so the review and the owner's yes stay valid. Any other edit changes it."""
-    git = ["git", "-C", str(cwd or Path.cwd())]
-    base = run(*git, "merge-base", f"origin/{BASE}", head).strip()
-    options = "--binary --full-index --no-renames --no-color --no-ext-diff --no-textconv -U3"
-    diff = run(
-        *git, "diff", *options.split(), "--diff-algorithm=myers",
-        "--src-prefix=a/", "--dst-prefix=b/", base, head,
-    )  # fmt: skip
-    # Blob ids and line numbers move when main changes elsewhere in a file.
-    lines = [line for line in diff.split("\n") if not line.startswith("index ")]
-    same = "\n".join("@@" if line.startswith("@@ ") else line for line in lines)
-    return run(*git, "hash-object", "--stdin", stdin=same).strip()
+def git(*args: str) -> str:
+    return run("git", *args).strip()
 
 
 def fetch(head: str) -> None:
-    run("git", "fetch", "-q", "origin", f"+refs/heads/{BASE}:refs/remotes/origin/{BASE}", head)
+    git("fetch", "-q", "origin", f"+refs/heads/{BASE}:refs/remotes/origin/{BASE}", head)
+
+
+def covers(seen: str, head: str) -> bool:
+    """Whether `head` is the commit someone saw, plus at most a newer main.
+
+    Git repeats the merge of `seen` with the main that `head` contains. Only if that
+    gives exactly the files of `head` was nothing else changed since.
+    """
+    if seen == head:
+        return True
+    try:
+        git("fetch", "-q", "origin", seen)
+        main = git("merge-base", f"origin/{BASE}", head)
+        # Fails when the merge has conflicts: a person or agent solved those by hand.
+        merged = git("merge-tree", "--write-tree", main, seen)
+        return merged == git("rev-parse", f"{head}^{{tree}}")
+    except Refused:
+        return False
 
 
 # --- issue -----------------------------------------------------------------
@@ -201,7 +208,9 @@ def cmd_claim(args: argparse.Namespace) -> str:
     if api(f"issues/{args.number}")["state"] != "open":
         raise Refused(f"Issue #{args.number} is closed. Pick another one.")
     for pull in api_all("pulls?state=open"):
-        if linked_issue(pull["body"]) == args.number and pull["head"]["ref"] != args.branch:
+        # Anyone can open a pull request here, so a stranger's doesn't take an issue.
+        ours = pull["author_association"] in TRUSTED and pull["head"]["ref"] != args.branch
+        if ours and linked_issue(pull["body"]) == args.number:
             raise Refused(f"Pull request #{pull['number']} already covers it. Pick another one.")
     # The agents share one login, so an assignee wouldn't show whose it is.
     api(path, "POST", {"body": f"CLAIM {args.branch}{FOOTER}"})
@@ -231,6 +240,10 @@ def linked_issue(body: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def relates_to(body: str, number: int) -> bool:
+    return bool(re.search(rf"\brelated to #{number}\b", body or "", re.IGNORECASE))
+
+
 def cmd_pr(args: argparse.Namespace) -> str:
     branch = run("git", "branch", "--show-current").strip()
     if branch in ("", BASE):
@@ -241,8 +254,11 @@ def cmd_pr(args: argparse.Namespace) -> str:
         raise Refused("There are uncommitted changes. Commit or remove them first.")
     check_title(args.title)
     body = read_body(args.body_file, PR_HEADINGS)
-    if linked_issue(body) != args.issue:
-        raise Refused(f"The pull request text must contain 'Closes #{args.issue}'.")
+    if linked_issue(body) != args.issue and not relates_to(body, args.issue):
+        raise Refused(
+            f"The pull request text must contain 'Closes #{args.issue}', "
+            f"or 'Related to #{args.issue}' if the issue stays open."
+        )
     if api(f"issues/{args.issue}")["state"] != "open":
         raise Refused(f"Issue #{args.issue} is closed. Reopen it or file a new one.")
 
@@ -285,15 +301,13 @@ def overlaps(number: int, mine: set[str]) -> list[str]:
 def cmd_review(args: argparse.Namespace) -> str:
     pull = api(f"pulls/{args.number}")
     head, base = pull["head"]["sha"], pull["base"]["sha"]
-    fetch(head)
-    change = change_id(head)
     if not args.verdict:
         files = "\n".join(
             f"  {f['filename']} (+{f['additions']} -{f['deletions']})"
             for f in api_all(f"pulls/{args.number}/files")
         )
         return (
-            f"Review {pull['html_url']} at commit {head}\nChange: {change}\n{files}\n"
+            f"Review {pull['html_url']} at commit {head}\n{files}\n"
             f"Fetch it: git fetch origin {base} {head} && git diff {base}...{head}\n"
             "The brief and the verdict form are in docs/agent-pull-requests.md."
         )
@@ -305,10 +319,10 @@ def cmd_review(args: argparse.Namespace) -> str:
             f"Read the difference (git diff {args.commit[:9]} {head[:9]}) and post on {head}."
         )
     body = read_body(args.body_file, REVIEW_PARTS)
-    if re.search(r"^(Verdict|Change):", body, re.MULTILINE):
-        raise Refused("Leave the Verdict and Change lines out of the file. The helper writes them.")
+    if re.search(r"^Verdict:", body, re.MULTILINE):
+        raise Refused("Leave the Verdict line out of the file. --verdict writes it.")
     verdict = CLEAN if args.verdict == "clean" else BLOCKING
-    text = f"## Independent review of {head[:9]}\n{verdict}\nChange: {change}\n{body}{FOOTER}"
+    text = f"## Independent review of {head[:9]}\n{verdict}\n{body}{FOOTER}"
     # The agents share the owner's login, and GitHub refuses an approval of
     # one's own pull request, so the verdict is a comment tied to the commit.
     review = api(
@@ -322,16 +336,15 @@ def cmd_review(args: argparse.Namespace) -> str:
 # --- merge -----------------------------------------------------------------
 
 
-def latest_verdict(reviews: list[dict[str, Any]], head: str, change: str) -> str | None:
-    """The newest verdict on this commit or on the same change, from someone with access."""
-    found = None
-    for review in sorted(reviews, key=lambda r: r["submitted_at"] or ""):
+def latest_verdict(reviews: list[dict[str, Any]], head: str) -> str | None:
+    """The newest verdict that covers this commit, from someone with access."""
+    for review in sorted(reviews, key=lambda r: r["submitted_at"] or "", reverse=True):
         lines = [line.strip() for line in (review["body"] or "").splitlines()]
-        same = review["commit_id"] == head or f"Change: {change}" in lines
-        if not same or review["author_association"] not in TRUSTED:
-            continue
-        found = next((line for line in lines if line in (CLEAN, BLOCKING)), found)
-    return found
+        verdict = next((line for line in lines if line in (CLEAN, BLOCKING)), None)
+        if verdict and review["author_association"] in TRUSTED:
+            if covers(review["commit_id"], head):
+                return verdict
+    return None
 
 
 def owner_reasons(pull: dict[str, Any], files: list[str]) -> list[str]:
@@ -347,7 +360,6 @@ def owner_reasons(pull: dict[str, Any], files: list[str]) -> list[str]:
 
 def merge_problems(
     pull: dict[str, Any],
-    change: str,
     reviews: list[dict[str, Any]],
     checks: list[dict[str, Any]],
     commits: list[dict[str, Any]],
@@ -363,15 +375,14 @@ def merge_problems(
         return ["It is not open."]
     if pull["base"]["ref"] != BASE:
         problems.append(f"It targets {pull['base']['ref']}. Change its base to {BASE}.")
-    if linked_issue(pull["body"]) is None:
-        problems.append("It names no issue. Add 'Closes #<number>' to its text.")
-    if broken and not re.search(
-        rf"(closes|fixes|related to) #{broken}\b", pull["body"] or "", re.IGNORECASE
-    ):
+    repairs_main = broken is not None and relates_to(pull["body"], broken)
+    if broken and not repairs_main:
         problems.append(
-            f"The checks on {BASE} are failing, see issue #{broken}. Wait until they pass, or add "
-            f"'Related to #{broken}' if this is the repair."
+            f"The checks on {BASE} are failing, see issue #{broken}. Wait until they pass. If this "
+            f"is the repair, write 'Related to #{broken}', not 'Closes': the issue closes itself."
         )
+    if linked_issue(pull["body"]) is None and not repairs_main:
+        problems.append("It names no issue. Add 'Closes #<number>' to its text.")
     try:
         check_title(pull["title"])
     except Refused as refusal:
@@ -380,7 +391,7 @@ def merge_problems(
         problems.append("It is a draft. Mark it ready for review.")
     if behind:
         problems.append(f"It is {behind} commit(s) behind {BASE}. Merge origin/{BASE} in and push.")
-    verdict = latest_verdict(reviews, head, change)
+    verdict = latest_verdict(reviews, head)
     if verdict is None:
         problems.append(f"No independent review of {head[:9]}. Have a fresh agent review it.")
     elif verdict != CLEAN:
@@ -397,15 +408,15 @@ def merge_problems(
         elif check["conclusion"] not in ("success", "neutral", "skipped"):
             problems.append(f"CI check '{check['name']}' ended as {check['conclusion']}. Fix it.")
     outside = pull["author_association"] not in TRUSTED
-    # The yes covers one change, or an author could push more after getting it.
-    if approved and approved != change:
+    # The yes covers what the owner saw, or an author could push more after getting it.
+    if approved and not covers(approved, head):
         problems.append(
-            f"The owner's yes was for {approved}, but the change is now {change}. "
-            "Give the full change id, or ask the owner again if the change is newer than their yes."
+            f"The owner's yes was for {approved}, and {head} is a different change. "
+            "Give the full commit id, or ask the owner again if something was changed since."
         )
     for reason in owner_reasons(pull, files):
         if not approved:
-            problems.append(f"{reason} Ask the owner, then add --owner-approved {change}.")
+            problems.append(f"{reason} Ask the owner, then add --owner-approved {head}.")
     if not outside:
         # An outside contributor chooses their own address. Ours must be no-reply.
         emails = [c["commit"][who]["email"] for c in commits for who in ("author", "committer")]
@@ -430,7 +441,6 @@ def cmd_merge(args: argparse.Namespace) -> str:
     pull = api(f"pulls/{number}")
     head = pull["head"]["sha"]
     fetch(head)
-    change = change_id(head)
     changed = api_all(f"pulls/{number}/files")
     # A renamed file counts under its old name too, or moving a guarded file
     # away would pass as an ordinary change.
@@ -442,7 +452,6 @@ def cmd_merge(args: argparse.Namespace) -> str:
     trial_email = api(f"commits/{trial}")["commit"]["author"]["email"] if trial else None
     problems = merge_problems(
         pull,
-        change,
         api_all(f"pulls/{number}/reviews"),
         api_all(f"commits/{head}/check-runs", key="check_runs"),
         api_all(f"pulls/{number}/commits"),
@@ -468,9 +477,10 @@ def cmd_merge(args: argparse.Namespace) -> str:
 
 
 def broken_main_issue() -> int | None:
-    # Only people with access and the workflow itself can set a label.
     for issue in api_all("issues?state=open&labels=p1"):
-        if issue["title"] == BROKEN_MAIN:
+        # A stranger can rename an issue of their own, also after it got a label.
+        ours = issue["user"]["login"] == CI_USER or issue["author_association"] in TRUSTED
+        if ours and issue["title"] == BROKEN_MAIN:
             return int(issue["number"])
     return None
 
@@ -486,20 +496,31 @@ def checks_state(checks: list[dict[str, Any]]) -> str:
     return "green" if all(end == "success" for end in required) else "waiting"
 
 
+def newest_main() -> str:
+    return str(api(f"commits/{BASE}")["sha"])
+
+
 def wait_for_main(sha: str, tries: int = 32, pause: float = 15) -> str:
     for _ in range(tries):
-        state = checks_state(api_all(f"commits/{sha}/check-runs", key="check_runs"))
+        try:
+            state = checks_state(api_all(f"commits/{sha}/check-runs", key="check_runs"))
+            # A newer merge cancels waiting checks, but so does running out of time.
+            replaced = state == "cancelled" and newest_main() != sha
+        except Refused:
+            state, replaced = "waiting", False  # GitHub didn't answer. The merge itself is done.
         if state == "green":
             return f"The checks on {BASE} pass."
-        if state == "cancelled":
+        if replaced:
             return f"A newer merge replaced the checks of this one. Look at the newest on {BASE}."
-        if state == "red":
+        if state in ("red", "cancelled"):
             raise MainBroken(
                 f"The checks on {BASE} FAILED after this merge. You merged last, so take the issue "
                 f"'{BROKEN_MAIN}'. Undo with git revert {sha[:9]} on a new branch, or repair it."
             )
         time.sleep(pause)
-    raise MainBroken(f"The checks on {BASE} have no result yet. Look at them before you go on.")
+    raise MainBroken(
+        f"It is merged, but the checks on {BASE} gave no result yet. Look at them before you go on."
+    )
 
 
 # --- report ----------------------------------------------------------------
@@ -510,11 +531,15 @@ def cmd_report(args: argparse.Namespace) -> str:
     run_url = "/".join(
         os.environ[name] for name in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY")
     ) + f"/actions/runs/{os.environ['GITHUB_RUN_ID']}"  # fmt: skip
+    # A rerun of an old commit says nothing about main as it is now.
+    if os.environ["GITHUB_SHA"] != newest_main():
+        return f"Not the newest commit on {BASE}, so nothing to report."
+    failed = args.result in ("failure", "cancelled")
     number = broken_main_issue()
-    if args.result == "failure" and number:
+    if failed and number:
         api(f"issues/{number}/comments", "POST", {"body": f"Failed again: {run_url}"})
         return f"Added to issue #{number}."
-    if args.result == "failure":
+    if failed:
         body = f"The checks failed on `{BASE}`: {run_url}\n\nOther merges wait until they pass."
         issue = api("issues", "POST", {"title": BROKEN_MAIN, "body": body, "labels": ["bug", "p1"]})
         return f"Filed issue #{issue['number']}."
@@ -566,8 +591,8 @@ def parser() -> argparse.ArgumentParser:
     merge.add_argument("--dry-run", action="store_true", help="only say whether it could merge")
     merge.add_argument(
         "--owner-approved",
-        metavar="CHANGE",
-        help="full id of the change whose guarded or outside edits the owner said yes to",
+        metavar="COMMIT",
+        help="full id of the commit whose guarded or outside edits the owner said yes to",
     )
     merge.set_defaults(func=cmd_merge)
 
