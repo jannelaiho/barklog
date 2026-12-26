@@ -1,5 +1,7 @@
-"""Recordings of any length. No sound model and no real ffmpeg needed."""
+"""Recordings of any length. No sound model needed, and real ffmpeg for one test only."""
 
+import shutil
+import subprocess
 import sys
 import threading
 import tracemalloc
@@ -147,7 +149,7 @@ def test_many_ffmpeg_complaints_neither_hang_nor_stay_silent(ffmpeg, caplog):
     code = "for _ in range(50_000): print('bad frame', file=sys.stderr)\n"
     recording = ffmpeg(code + "sys.stdout.buffer.write(bytes(4 * 160_000))")
     assert len(list(audio_file(recording))) > 1
-    assert "may be damaged" in caplog.text and caplog.text.count("bad frame") == 5
+    assert "are damaged" in caplog.text and caplog.text.count("bad frame") == 5
 
 
 def test_stopping_early_ends_ffmpeg(ffmpeg):
@@ -166,8 +168,51 @@ def test_missing_ffmpeg_is_explained(tmp_path, monkeypatch):
         next(audio_file(tmp_path / "phone.m4a"))
 
 
-def test_wav_cut_short_in_the_middle_of_a_sample(tmp_path):
+def test_wav_cut_short_in_the_middle_of_a_sample(tmp_path, caplog):
     path = tmp_path / "cut.wav"
-    write_wav(path, noise(3 * WINDOW))
+    write_wav(path, noise(WINDOW + 5 * SAMPLE_RATE))
+    assert len(list(audio_file(path))) > 1 and not caplog.text
     path.write_bytes(path.read_bytes()[: 44 + 2 * WINDOW + 1])
     assert len(list(audio_file(path))) == 1
+    assert "cut short: 5 s" in caplog.text
+
+
+def test_wav_of_unknown_length_is_not_called_cut_short(tmp_path, caplog):
+    path = tmp_path / "streamed.wav"
+    write_wav(path, noise(WINDOW))
+    data = path.read_bytes()
+    path.write_bytes(data[:40] + b"\xff" * 4 + data[44:])
+    assert len(list(audio_file(path))) == 1
+    assert not caplog.text
+
+
+def test_wav_that_stops_being_readable_is_an_error(tmp_path, monkeypatch, capsys, loud_is_a_bark):
+    path = recording_with_barks(tmp_path / "card.wav", 3 * BLOCK)
+    read = wave.Wave_read.readframes
+
+    def card_pulled_out(self, n):
+        if self.tell():
+            raise OSError(5, "Input/output error")
+        return read(self, n)
+
+    monkeypatch.setattr(wave.Wave_read, "readframes", card_pulled_out)
+    assert cli.main(["analyze", str(path)]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "Input/output error" in err
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs the real ffmpeg")
+def test_damage_does_not_move_later_barks(tmp_path, capsys, caplog, loud_is_a_bark):
+    bark = 110 * SAMPLE_RATE
+    source = recording_with_barks(tmp_path / "a.wav", 120 * SAMPLE_RATE, bark)
+    phone = tmp_path / "phone.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-b:a", "64k", phone], check=True)
+    # Most of the bytes are in the bark, so damage only the quiet start.
+    data = bytearray(phone.read_bytes())
+    begin = data.index(b"mdat") + 200
+    data[begin : begin + 2000] = b"\xff" * 2000
+    phone.write_bytes(data)
+    assert cli.main(["analyze", str(phone)]) == 0
+    first, bout = capsys.readouterr().out.splitlines()
+    assert first.startswith("1 bout in 2 min") and bout.split()[1] in ("1:49", "1:50")
+    assert "are damaged" in caplog.text

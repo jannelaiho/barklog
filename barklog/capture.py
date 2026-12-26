@@ -184,16 +184,37 @@ def _read(path: Path) -> Iterator[np.ndarray]:
     else:
         with w:
             if (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
-                while pcm := w.readframes(BLOCK):
-                    # A file that was cut short can end in half a sample.
-                    yield np.frombuffer(pcm, "<i2", len(pcm) // 2).astype(np.float32) / 32768
+                yield from _wav(w, path)
                 return
     yield from _ffmpeg(path)
 
 
+def _wav(w: wave.Wave_read, path: Path) -> Iterator[np.ndarray]:
+    missing = w.getnframes()
+    unknown = missing == 0xFFFFFFFF // 2  # written by programs that can't go back to fill it in
+    while True:
+        try:
+            pcm = w.readframes(BLOCK)
+        except OSError as e:
+            raise CaptureError(f"cannot read {path}: {e.strerror}") from e
+        if not pcm:
+            break
+        # A file that was cut short can end in half a sample.
+        samples = np.frombuffer(pcm, "<i2", len(pcm) // 2)
+        missing -= len(samples)
+        yield samples.astype(np.float32) / 32768
+    if missing > 0 and not unknown:
+        log.warning(
+            "%s is cut short: %.0f s of what it should hold is missing", path, missing / SAMPLE_RATE
+        )
+
+
 def _ffmpeg(path: Path) -> Iterator[np.ndarray]:
     command = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path.absolute())]
-    command += ["-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"]
+    # The output has no timestamps, so a damaged part that was dropped would move everything
+    # after it. async puts silence there instead, where the format has times of its own.
+    command += ["-af", "aresample=async=1", "-ac", "1", "-ar", str(SAMPLE_RATE)]
+    command += ["-f", "f32le", "-"]
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError:
@@ -219,7 +240,12 @@ def _ffmpeg(path: Path) -> Iterator[np.ndarray]:
     if code:
         raise CaptureError(f"cannot read {path}: {message or f'ffmpeg failed with code {code}'}")
     if message:
-        log.warning("parts of %s may be damaged and were skipped: %s", path, message)
+        log.warning(
+            "parts of %s are damaged. Barks there are missed, and times after them may be too "
+            "early. ffmpeg says: %s",
+            path,
+            message,
+        )
 
 
 def write_wav(path: Path, samples: np.ndarray) -> None:
