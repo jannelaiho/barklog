@@ -1,0 +1,173 @@
+"""Recordings of any length. No sound model and no real ffmpeg needed."""
+
+import sys
+import threading
+import tracemalloc
+import wave
+
+import numpy as np
+import pytest
+
+from barklog import cli
+from barklog.capture import BLOCK, CaptureError, audio_file, write_wav
+from barklog.classify import HOP, SAMPLE_RATE, WINDOW, Result
+
+HOUR = 3600 * SAMPLE_RATE
+
+
+@pytest.fixture
+def loud_is_a_bark(monkeypatch, tmp_path):
+    """Swap the sound model for one that takes any loud window for a dog."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(cli, "download_model", lambda: None)
+    monkeypatch.setattr(
+        cli, "Classifier", lambda: lambda samples: Result(float(samples.max() > 0.5), "Dog")
+    )
+
+
+@pytest.fixture
+def ffmpeg(monkeypatch, tmp_path):
+    """Put a stand-in for ffmpeg on the PATH that runs the given Python code."""
+
+    def install(code):
+        folder = tmp_path / "bin"
+        folder.mkdir()
+        script = folder / "ffmpeg"
+        script.write_text(f"#!{sys.executable}\nimport sys\n{code}\n")
+        script.chmod(0o755)
+        monkeypatch.setenv("PATH", str(folder))
+        recording = tmp_path / "phone.m4a"
+        recording.write_bytes(b"not a WAV")
+        return recording
+
+    return install
+
+
+def recording_with_barks(path, length, *barks):
+    """Silence, with half a second of noise at each of the given sample positions."""
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        done = 0
+        for at in barks:
+            w.writeframes(bytes(2 * (at - done)))
+            w.writeframes(np.full(SAMPLE_RATE // 2, 30_000, "<i2").tobytes())
+            done = at + SAMPLE_RATE // 2
+        w.writeframes(bytes(2 * (length - done)))
+    return path
+
+
+def noise(length):
+    return np.random.default_rng(0).uniform(-1, 1, length).astype("<f4")
+
+
+def expected_windows(samples):
+    count = 1 + max(0, -(-(len(samples) - WINDOW) // HOP))
+    padded = np.pad(samples, (0, max(0, WINDOW + (count - 1) * HOP - len(samples))))
+    return [padded[i * HOP : i * HOP + WINDOW] for i in range(count)]
+
+
+@pytest.mark.parametrize(
+    "length",
+    [0, 1, HOP, WINDOW - 1, WINDOW, WINDOW + 1, WINDOW + HOP, BLOCK, BLOCK + 1, 2 * BLOCK + 12_345],
+)
+def test_no_sample_is_lost_or_moved_between_blocks(tmp_path, ffmpeg, length):
+    samples = noise(length)
+    (tmp_path / "raw").write_bytes(samples.tobytes())
+    recording = ffmpeg(f"sys.stdout.buffer.write(open({str(tmp_path / 'raw')!r}, 'rb').read())")
+    write_wav(tmp_path / "a.wav", samples)
+
+    for path, tolerance in ((recording, 0), (tmp_path / "a.wav", 1e-4)):
+        windows = list(audio_file(path, start=1000))
+        expected = expected_windows(samples)
+        assert len(windows) == len(expected)
+        for i, (window, right) in enumerate(zip(windows, expected, strict=True)):
+            assert window.start == 1000 + i * HOP / SAMPLE_RATE
+            np.testing.assert_allclose(window.samples, right, rtol=0, atol=tolerance)
+
+
+def test_analyze_a_long_recording(tmp_path, capsys, loud_is_a_bark):
+    across_two_blocks = 6 * BLOCK - SAMPLE_RATE // 4
+    near_the_end = HOUR + 125 * SAMPLE_RATE
+    length = HOUR + 130 * SAMPLE_RATE
+    path = recording_with_barks(tmp_path / "day.wav", length, across_two_blocks, near_the_end)
+    before = sorted(tmp_path.rglob("*"))
+
+    tracemalloc.start()
+    try:
+        assert cli.main(["analyze", str(path)]) == 0
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    first, *bouts = capsys.readouterr().out.splitlines()
+    assert first.startswith("2 bouts in 1 h 2 min")
+    assert [b.split()[:2] for b in bouts] == [["at", "0:58"], ["at", "1:02:04"]]
+    assert bouts[0].index("peak") == bouts[1].index("peak")
+    assert peak < 10e6  # the whole file would be over 200 MB
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_started_shows_clock_times_also_past_midnight(tmp_path, capsys, loud_is_a_bark):
+    barks = (90 * SAMPLE_RATE, HOUR)
+    path = recording_with_barks(tmp_path / "night.wav", HOUR + BLOCK, *barks)
+    assert cli.main(["analyze", str(path), "--started", "23:05"]) == 0
+    bouts = capsys.readouterr().out.splitlines()[1:]
+    assert [b.split()[:2] for b in bouts] == [["at", "23:06"], ["at", "00:04"]]
+
+
+@pytest.mark.parametrize("text", ["25:00", "8.30", "noon", ""])
+def test_started_refuses_what_is_not_a_time(text, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["analyze", "day.wav", "--started", text])
+    assert e.value.code == 2
+    assert "is not a time like 08:30" in capsys.readouterr().err
+
+
+def test_ffmpeg_output_is_not_held_in_memory(ffmpeg):
+    recording = ffmpeg("for _ in range(60): sys.stdout.buffer.write(bytes(4 * 160_000))")
+    tracemalloc.start()
+    try:
+        assert sum(1 for _ in audio_file(recording)) == 60 * BLOCK // HOP
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 10e6  # all of it would be 38 MB
+
+
+def test_ffmpeg_failing_halfway_is_an_error(ffmpeg, capsys, loud_is_a_bark):
+    recording = ffmpeg("sys.stdout.buffer.write(bytes(4 * 400_000)); sys.exit('disk on fire')")
+    assert cli.main(["analyze", str(recording)]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "cannot read" in err and "disk on fire" in err
+
+
+def test_many_ffmpeg_complaints_neither_hang_nor_stay_silent(ffmpeg, caplog):
+    code = "for _ in range(50_000): print('bad frame', file=sys.stderr)\n"
+    recording = ffmpeg(code + "sys.stdout.buffer.write(bytes(4 * 160_000))")
+    assert len(list(audio_file(recording))) > 1
+    assert "may be damaged" in caplog.text and caplog.text.count("bad frame") == 5
+
+
+def test_stopping_early_ends_ffmpeg(ffmpeg):
+    recording = ffmpeg("while True: sys.stdout.buffer.write(bytes(65_536))")
+    threads = threading.active_count()
+    windows = audio_file(recording)
+    next(windows)
+    windows.close()
+    assert threading.active_count() == threads
+
+
+def test_missing_ffmpeg_is_explained(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    (tmp_path / "phone.m4a").write_bytes(b"not a WAV")
+    with pytest.raises(CaptureError, match="needs ffmpeg"):
+        next(audio_file(tmp_path / "phone.m4a"))
+
+
+def test_wav_cut_short_in_the_middle_of_a_sample(tmp_path):
+    path = tmp_path / "cut.wav"
+    write_wav(path, noise(3 * WINDOW))
+    path.write_bytes(path.read_bytes()[: 44 + 2 * WINDOW + 1])
+    assert len(list(audio_file(path))) == 1

@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 import queue
 import subprocess
+import threading
 import time
 import wave
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +21,7 @@ log = logging.getLogger(__name__)
 
 STALL_SECONDS = 10
 SILENCE_WARNING_SECONDS = 30
+BLOCK = 10 * SAMPLE_RATE  # how much of a file is read at a time
 
 
 class CaptureError(Exception):
@@ -149,36 +152,74 @@ def list_devices() -> str:
 
 
 def audio_file(path: Path, start: float = 0.0) -> Iterator[Window]:
-    """Yield windows from a recording. Anything but 16 kHz mono WAV needs ffmpeg."""
-    samples = _read(path)
-    if len(samples) < WINDOW:
-        samples = np.pad(samples, (0, WINDOW - len(samples)))
-    remainder = (len(samples) - WINDOW) % HOP
-    if remainder:
-        samples = np.pad(samples, (0, HOP - remainder))
-    for offset in range(0, len(samples) - WINDOW + 1, HOP):
-        yield Window(start + offset / SAMPLE_RATE, samples[offset : offset + WINDOW])
+    """Yield windows from a recording of any length, holding only a moment of it in memory.
+
+    Anything but 16 kHz mono WAV needs ffmpeg. A file that turns out to be unreadable halfway
+    raises CaptureError after the windows before that point.
+    """
+    buffer = np.zeros(0, np.float32)
+    offset = 0
+    for block in _read(path):
+        buffer = np.concatenate([buffer, block])
+        while len(buffer) >= WINDOW:
+            yield Window(start + offset / SAMPLE_RATE, buffer[:WINDOW])
+            buffer = buffer[HOP:]
+            offset += HOP
+    # What is left overlaps the last window. Pad it if it also holds something new.
+    if offset == 0 or len(buffer) > WINDOW - HOP:
+        padded = np.pad(buffer, (0, WINDOW - len(buffer)))
+        yield Window(start + offset / SAMPLE_RATE, padded)
 
 
-def _read(path: Path) -> np.ndarray:
+def _read(path: Path) -> Iterator[np.ndarray]:
+    """Yield the samples in blocks of at most BLOCK."""
     if not path.is_file():
         raise CaptureError(f"no such file: {path}")
     try:
-        with wave.open(str(path), "rb") as w:
-            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
-                pcm = np.frombuffer(w.readframes(w.getnframes()), "<i2")
-                return pcm.astype(np.float32) / 32768
+        w = wave.open(str(path), "rb")
     except (wave.Error, EOFError):
-        pass
+        pass  # not a WAV that Python can read, ffmpeg may know it
+    except OSError as e:
+        raise CaptureError(f"cannot read {path}: {e.strerror}") from e
+    else:
+        with w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
+                while pcm := w.readframes(BLOCK):
+                    # A file that was cut short can end in half a sample.
+                    yield np.frombuffer(pcm, "<i2", len(pcm) // 2).astype(np.float32) / 32768
+                return
+    yield from _ffmpeg(path)
+
+
+def _ffmpeg(path: Path) -> Iterator[np.ndarray]:
     command = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path.absolute())]
     command += ["-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"]
     try:
-        out = subprocess.run(command, capture_output=True, check=True).stdout
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except FileNotFoundError:
         raise CaptureError("reading this file format needs ffmpeg, please install it") from None
-    except subprocess.CalledProcessError as e:
-        raise CaptureError(f"cannot read {path}: {e.stderr.decode().strip()}") from e
-    return np.frombuffer(out, "<f4")
+    assert process.stdout and process.stderr
+    # A damaged file can give an error per frame. Unread, they would fill the pipe and block
+    # ffmpeg, so a thread reads them all and keeps the last few.
+    errors: deque[bytes] = deque(maxlen=5)
+    reader = threading.Thread(target=errors.extend, args=(process.stderr,), daemon=True)
+    reader.start()
+    try:
+        while data := process.stdout.read(BLOCK * 4):
+            yield np.frombuffer(data, "<f4", len(data) // 4)
+        code = process.wait()
+    finally:
+        # Also reached when the caller stops early, with ffmpeg still running.
+        process.kill()
+        process.wait()
+        reader.join()
+        process.stdout.close()
+        process.stderr.close()
+    message = b"".join(errors).decode(errors="replace").strip()
+    if code:
+        raise CaptureError(f"cannot read {path}: {message or f'ffmpeg failed with code {code}'}")
+    if message:
+        log.warning("parts of %s may be damaged and were skipped: %s", path, message)
 
 
 def write_wav(path: Path, samples: np.ndarray) -> None:

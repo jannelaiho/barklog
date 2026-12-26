@@ -32,6 +32,12 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("week", help="the last 7 days")
     analyze = commands.add_parser("analyze", help="check a recording, without logging it")
     analyze.add_argument("file", type=Path)
+    analyze.add_argument(
+        "--started",
+        type=time_of_day,
+        metavar="HH:MM",
+        help="when the recording began, to show clock times",
+    )
     calibration = commands.add_parser("calibration", help="report on `run --calibrate` data")
     calibration.add_argument("--clear", action="store_true", help="delete the calibration data")
     commands.add_parser("devices", help="list microphones")
@@ -115,9 +121,10 @@ def cmd_analyze(args, config: Config) -> None:
         f"{plural(len(bouts), 'bout')} in {span(length)}, highest score {best:.2f} "
         f"(threshold {config.detection.threshold:.2f})"
     )
-    for bout in bouts:
-        at = f"{int(bout.start) // 60}:{int(bout.start) % 60:02}"
-        print(f"  at {at}  {details(bout)}")
+    times = [position(bout.start, args.started) for bout in bouts]
+    width = max(map(len, times), default=0)
+    for at, bout in zip(times, bouts, strict=True):
+        print(f"  at {at:>{width}}  {details(bout)}")
 
 
 def cmd_calibration(args, config: Config) -> None:
@@ -225,6 +232,26 @@ def plural(n: int, word: str) -> str:
 
 def clock(t: float) -> str:
     return datetime.fromtimestamp(t).strftime("%H:%M")
+
+
+def time_of_day(text: str) -> int:
+    """Seconds since midnight, from a command line argument like 08:30."""
+    try:
+        t = datetime.strptime(text, "%H:%M")
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a time like 08:30") from None
+    return t.hour * 3600 + t.minute * 60
+
+
+def position(seconds: float, started: int | None) -> str:
+    """Where in a recording something is: a clock time if we know when it began, else h:mm:ss."""
+    if started is not None:
+        minutes = (started + int(seconds)) // 60
+        return f"{minutes // 60 % 24:02}:{minutes % 60:02}"
+    minutes, rest = divmod(int(seconds), 60)
+    if minutes < 60:
+        return f"{minutes}:{rest:02}"
+    return f"{minutes // 60}:{minutes % 60:02}:{rest:02}"
 
 
 def span(seconds: float) -> str:

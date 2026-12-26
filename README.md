@@ -31,6 +31,15 @@ barklog analyze recording.m4a    # a phone recording of your dog
 barklog run                      # listen with the built-in microphone
 ```
 
+No microphone set up? Leave a phone recording at home and check the file later. It can be a whole
+day long. Say when you started it and you get clock times:
+
+```
+barklog analyze recording.m4a --started 08:30
+```
+
+Without `--started`, times count from the start of the recording.
+
 On a Mac, allow the terminal to use the microphone when asked, and use
 `caffeinate -i barklog run` to keep it awake with the lid open.
 
@@ -60,7 +69,7 @@ the microphone was unplugged. If `barklog` is not found, log out and in again.
 |---|---|
 | `barklog today`, `barklog week` | what happened |
 | `barklog run` | listen (the service does this) |
-| `barklog analyze FILE` | check a recording without logging it |
+| `barklog analyze FILE` | check a recording without logging it, `--started 08:30` for clock times |
 | `barklog run --calibrate`, then `barklog calibration` | pick a threshold from your own data |
 | `barklog devices` | list microphones |
 | `barklog test-notify` | try out ntfy and the webhook |
