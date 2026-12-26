@@ -42,13 +42,15 @@ Give this to a fresh agent that had no part in the change:
 Blocking means a fault that a user or developer would hit, a broken rule from `CLAUDE.md`, a
 test that doesn't test what it claims, or a false statement about what was checked.
 
-The verdict file has these lines, followed by the findings:
+The verdict file starts with these lines, each filled in on the same line, followed by the
+findings. Reviewer says who, and that they had no part in the change. Scope is "full" or "changes
+since" a commit. The last two take one sentence each.
 
 ```
-Reviewer: <who>, with no part in writing this change.
-Scope: full | changes since <commit>
-Checked: <one sentence>
-Not checked: <one sentence>
+Reviewer:
+Scope:
+Checked:
+Not checked:
 ```
 
 ```
@@ -77,7 +79,8 @@ itself, with the address set in the pull request author's GitHub account. That a
 no-reply one only if "Keep my email addresses private" is on there. `flow merge` looks at GitHub's
 trial merge of the pull request and refuses if the address is personal.
 
-These wait for the owner. Once they have said yes to that pull request, add `--owner-approved`:
+These wait for the owner. Once they have said yes to that pull request, add
+`--owner-approved <full commit id>`. The yes covers that commit only:
 
 - changes to `.github/workflows/` or `scripts/dev/`
 - pull requests from outside the project

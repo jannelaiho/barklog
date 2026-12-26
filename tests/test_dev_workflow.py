@@ -63,6 +63,7 @@ def problems(**change: Any) -> list[str]:
         "base": {"ref": "main"},
         "head": {"sha": HEAD},
         "author_association": "OWNER",
+        "mergeable": True,
     }
     pull.update(change.pop("pull", {}))
     facts: dict[str, Any] = {
@@ -72,7 +73,7 @@ def problems(**change: Any) -> list[str]:
         "trial_email": "1+owner@users.noreply.github.com",
         "behind": 0,
         "files": ["README.md"],
-        "owner_ok": False,
+        "approved": None,
     }
     facts.update(change)
     result: list[str] = flow.merge_problems(pull, **facts)
@@ -106,7 +107,10 @@ def test_ready_pull_request_has_no_problems() -> None:
         ({"checks": ci()[:1] + ci("in_progress", None)[1:]}, "still running"),
         ({"checks": ci()[:1] + ci(conclusion="failure")[1:]}, "ended as failure"),
         ({"trial_email": "person@example.com"}, "on the merge commit"),
-        ({"trial_email": None}, "conflicts"),
+        ({"trial_email": None}, "still working out"),
+        ({"pull": {"mergeable": None}}, "still working out"),
+        ({"pull": {"mergeable": False}}, "conflicts with main"),
+        ({"approved": OLD}, "yes was for bbbbbbbbb"),
         ({"commits": [commit("person@example.com")]}, "not no-reply"),
         ({"pull": {"author_association": "CONTRIBUTOR"}}, "outside the project"),
         ({"files": [".github/workflows/check.yml"]}, "Ask the owner"),
@@ -124,7 +128,7 @@ def test_newer_clean_verdict_replaces_blocking_one() -> None:
 
 
 def test_owner_can_approve_workflow_changes() -> None:
-    assert problems(files=["scripts/dev/flow"], owner_ok=True) == []
+    assert problems(files=["scripts/dev/flow"], approved=HEAD) == []
 
 
 def test_moving_a_guarded_file_away_still_needs_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,6 +140,7 @@ def test_moving_a_guarded_file_away_still_needs_the_owner(monkeypatch: pytest.Mo
             "base": {"ref": "main"},
             "head": {"sha": HEAD},
             "author_association": "OWNER",
+            "mergeable": True,
             "merge_commit_sha": "c1",
         },
         "commits/c1": commit("noreply@github.com"),
@@ -183,7 +188,7 @@ def test_verdict_on_an_old_commit_is_refused(
 
 def test_outside_contributors_keep_their_own_email() -> None:
     pull = {"author_association": "NONE"}
-    assert problems(pull=pull, commits=[commit("person@example.com")], owner_ok=True) == []
+    assert problems(pull=pull, commits=[commit("person@example.com")], approved=HEAD) == []
 
 
 def test_required_checks_are_the_jobs_ci_runs() -> None:
@@ -219,6 +224,24 @@ def test_shipped_templates_must_be_filled_in(
         text = text.replace(part, f"{part}\nWritten.")
     body.write_text(text)
     assert "Written." in flow.read_body(str(body), parts)
+
+
+def test_bold_text_and_labels_inside_a_section_are_content(tmp_path: Path) -> None:
+    body = tmp_path / "pr.md"
+    body.write_text("## Checks\n**CI:** green\n\n## Known issues\n**None.**\n")
+    flow.read_body(str(body), ("## Checks", "## Known issues"))
+
+
+def test_unfilled_verdict_form_is_refused(tmp_path: Path) -> None:
+    doc = (ROOT / "docs/agent-pull-requests.md").read_text()
+    form = re.search(r"^Reviewer:.*?(?=^```)", doc, re.DOTALL | re.MULTILINE)
+    assert form is not None
+    body = tmp_path / "review.md"
+    body.write_text(form.group(0))
+    with pytest.raises(flow.Refused, match="nothing under 'Reviewer:'"):
+        flow.read_body(str(body), flow.REVIEW_PARTS)
+    body.write_text(re.sub(r":$", ": yes", form.group(0), flags=re.MULTILINE))
+    flow.read_body(str(body), flow.REVIEW_PARTS)
 
 
 def test_missing_section_is_refused(tmp_path: Path) -> None:
