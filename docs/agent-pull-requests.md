@@ -15,14 +15,25 @@ scripts/dev/flow issue --title "..." --type bug --priority p2 --body-file issue.
 Types are bug, feature, docs and chore. `p1` means people lose data, privacy or the ability to
 use barklog, `p2` is normal, `p3` can wait.
 
+Before you read any code for an issue, take it. If someone else has it, pick another. Give it back
+if you stop.
+
+```
+scripts/dev/flow claim 12 --branch my-branch
+scripts/dev/flow claim 12 --branch my-branch --release
+```
+
 ## Pull request
 
 Fill in `.github/pull_request_template.md`. "Not verified" must be honest: "not tried on a real
 Pi" is useful, silence is misleading.
 
 ```
-scripts/dev/flow pr --issue 12 --title "..." --body-file pr.md
+scripts/dev/flow pr --issue 12 --title "fix: say what changed" --body-file pr.md
 ```
+
+The title becomes the commit on `main`. It starts with feat, fix, refactor, perf, test, docs, chore,
+build, ci or revert.
 
 This pushes the branch and opens a draft. It refuses commits that carry a personal email
 address, and warns when another open pull request changes the same files.
@@ -57,7 +68,8 @@ Not checked:
 scripts/dev/flow review 13 --commit <full id> --verdict clean --body-file review.md
 ```
 
-The verdict is `clean` or `blocking`. After a fix, the reviewer reads what changed and posts a
+The verdict is `clean` or `blocking`. The helper adds an id made from the content of the change.
+Taking in a newer `main` without conflicts keeps that id, so the review stays valid. After a fix, the reviewer reads what changed and posts a
 new verdict. The author never writes one. Get a second review for changes to stored data
 or privacy.
 
@@ -72,7 +84,13 @@ scripts/dev/flow merge 13
 ```
 
 It squashes and merges only if the pull request names its issue, is up to date with `main`, has
-passing CI, and has a review with no blocking findings on its newest commit.
+passing CI, and has a review with no blocking findings of its newest change. Then it waits for the
+checks on `main`, a few minutes, and says how they ended.
+
+If the checks fail on `main`, CI files the issue "Urgent: the checks failed on main" and other merges
+wait. Whoever merged last takes it: run a failed download again, otherwise undo the change with
+`git revert` on a new branch, with `Related to #<the urgent issue>` in the pull request. The issue
+closes itself when the checks pass.
 
 It also refuses our own commits with a personal email address. GitHub writes the squashed commit
 itself, with the address set in the pull request author's GitHub account. That address is a
@@ -83,7 +101,7 @@ If a personal address was pushed anyway, tell the owner, then put the change on 
 new commits and open a new pull request.
 
 These wait for the owner. Once they have said yes to that pull request, add
-`--owner-approved <full commit id>`. The yes covers that commit only:
+`--owner-approved <change id>`, which the refusal prints. The yes covers that change only:
 
 - changes to `.github/workflows/` or `scripts/dev/`
 - pull requests from outside the project

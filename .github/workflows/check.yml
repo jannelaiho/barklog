@@ -32,3 +32,21 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: scripts/dev/setup
       - run: scripts/dev/check
+
+  report:
+    # Only after a push to main. A pull request never gets a token that can write.
+    needs: [check]
+    if: ${{ always() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/dev/flow report --result "$RESULT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.check.result }}

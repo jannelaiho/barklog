@@ -16,6 +16,7 @@ ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / "scripts" / "dev" / "flow"
 HEAD = "a" * 40
 OLD = "b" * 40
+CHANGE = "c" * 40
 
 
 def load() -> ModuleType:
@@ -58,6 +59,7 @@ def problems(**change: Any) -> list[str]:
     """What stops a pull request that is ready except for `change`."""
     pull = {
         "state": "open",
+        "title": "fix: a thing",
         "draft": False,
         "body": "Closes #3",
         "base": {"ref": "main"},
@@ -74,6 +76,8 @@ def problems(**change: Any) -> list[str]:
         "behind": 0,
         "files": ["README.md"],
         "approved": None,
+        "broken": None,
+        "change": CHANGE,
     }
     facts.update(change)
     result: list[str] = flow.merge_problems(pull, **facts)
@@ -92,6 +96,9 @@ def test_ready_pull_request_has_no_problems() -> None:
         ({"pull": {"body": "No issue here"}}, "names no issue"),
         ({"pull": {"body": None}}, "names no issue"),
         ({"pull": {"base": {"ref": "other"}}}, "targets other"),
+        ({"pull": {"title": "Fix a thing"}}, "must look like"),
+        ({"broken": 9}, "see issue #9"),
+        ({"broken": 9, "pull": {"body": "Closes #3, related to #99"}}, "see issue #9"),
         ({"behind": 2}, "2 commit(s) behind"),
         ({"reviews": []}, "No independent review"),
         ({"reviews": [review(flow.CLEAN, commit=OLD)]}, "No independent review"),
@@ -111,7 +118,7 @@ def test_ready_pull_request_has_no_problems() -> None:
         ({"pull": {"mergeable": None}}, "still working out"),
         ({"pull": {"mergeable": False}}, "conflicts with main"),
         ({"approved": OLD}, "ask the owner again"),
-        ({"approved": HEAD[:9]}, "Give the full id"),
+        ({"approved": CHANGE[:9]}, "Give the full change id"),
         ({"pull": {"mergeable": False}, "trial_email": None}, "conflicts with main"),
         ({"commits": [commit("person@example.com")]}, "not no-reply"),
         ({"pull": {"author_association": "CONTRIBUTOR"}}, "outside the project"),
@@ -130,13 +137,14 @@ def test_newer_clean_verdict_replaces_blocking_one() -> None:
 
 
 def test_owner_can_approve_workflow_changes() -> None:
-    assert problems(files=["scripts/dev/flow"], approved=HEAD) == []
+    assert problems(files=["scripts/dev/flow"], approved=CHANGE) == []
 
 
 def test_moving_a_guarded_file_away_still_needs_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     answers = {
         "pulls/5": {
             "state": "open",
+            "title": "fix: a thing",
             "draft": False,
             "body": "Closes #3",
             "base": {"ref": "main"},
@@ -152,10 +160,13 @@ def test_moving_a_guarded_file_away_still_needs_the_owner(monkeypatch: pytest.Mo
         "pulls/5/files": [{"filename": "old.yml", "previous_filename": ".github/workflows/c.yml"}],
         "pulls/5/reviews": [review(flow.CLEAN)],
         f"commits/{HEAD}/check-runs": ci(),
+        "issues?state=open&labels=p1": [],
         "pulls/5/commits": [commit("noreply@anthropic.com")],
     }
     monkeypatch.setattr(flow, "api", lambda path: answers[path])
     monkeypatch.setattr(flow, "api_all", lambda path, key=None: lists[path])
+    monkeypatch.setattr(flow, "fetch", lambda head: None)
+    monkeypatch.setattr(flow, "change_id", lambda head: CHANGE)
     with pytest.raises(flow.Refused, match="Ask the owner"):
         flow.cmd_merge(flow.parser().parse_args(["merge", "5"]))
 
@@ -181,6 +192,8 @@ def test_verdict_on_an_old_commit_is_refused(
     body = tmp_path / "review.md"
     body.write_text("Reviewer: someone\nScope: full\nChecked: code\nNot checked: hardware\n")
     monkeypatch.setattr(flow, "api", lambda path: {"head": {"sha": HEAD}, "base": {"sha": OLD}})
+    monkeypatch.setattr(flow, "fetch", lambda head: None)
+    monkeypatch.setattr(flow, "change_id", lambda head: CHANGE)
     args = flow.parser().parse_args(
         ["review", "5", "--commit", OLD, "--verdict", "clean", "--body-file", str(body)]
     )
@@ -190,7 +203,7 @@ def test_verdict_on_an_old_commit_is_refused(
 
 def test_outside_contributors_keep_their_own_email() -> None:
     pull = {"author_association": "NONE"}
-    assert problems(pull=pull, commits=[commit("person@example.com")], approved=HEAD) == []
+    assert problems(pull=pull, commits=[commit("person@example.com")], approved=CHANGE) == []
 
 
 def test_required_checks_are_the_jobs_ci_runs() -> None:
@@ -267,3 +280,152 @@ def test_missing_section_is_refused(tmp_path: Path) -> None:
 def test_issue_needs_type_and_priority() -> None:
     with pytest.raises(SystemExit):
         flow.parser().parse_args(["issue", "--title", "T", "--body-file", "f"])
+
+
+def test_review_of_the_same_change_stays_valid_on_a_new_commit() -> None:
+    old = review(f"{flow.CLEAN}\nChange: {CHANGE}", commit=OLD)
+    assert problems(reviews=[old]) == []
+    other = review(f"{flow.CLEAN}\nChange: {HEAD}", commit=OLD)
+    assert "No independent review" in problems(reviews=[other])[0]
+
+
+def test_repair_of_main_may_merge_while_main_is_broken() -> None:
+    assert problems(broken=9, pull={"body": "Closes #3. Related to #9"}) == []
+
+
+def git(folder: Path, *args: str) -> None:
+    identity = ["-c", "user.name=t", "-c", "user.email=noreply@github.com"]
+    flow.run("git", "-C", str(folder), *identity, *args)
+
+
+def test_change_id_survives_a_newer_main_but_not_an_edit(tmp_path: Path) -> None:
+    numbers = [f"{n}\n" for n in range(40)]
+    file = tmp_path / "file.txt"
+
+    def commit_lines(message: str, **lines: str) -> None:
+        now = file.read_text().splitlines(keepends=True) if file.exists() else list(numbers)
+        for name, text in lines.items():
+            now[int(name[1:])] = f"{text}\n"
+        file.write_text("".join(now))
+        git(tmp_path, "add", ".")
+        git(tmp_path, "commit", "-q", "-m", message)
+
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit_lines("start")
+    git(tmp_path, "switch", "-q", "-c", "topic")
+    commit_lines("mine", n30="changed")
+    git(tmp_path, "update-ref", "refs/remotes/origin/main", "main")
+    before = flow.change_id("topic", tmp_path)
+
+    git(tmp_path, "switch", "-q", "main")
+    # An added line above moves the change without touching it.
+    file.write_text("new first line\n" + file.read_text())
+    git(tmp_path, "commit", "-q", "-am", "elsewhere")
+    git(tmp_path, "update-ref", "refs/remotes/origin/main", "main")
+    git(tmp_path, "switch", "-q", "topic")
+    git(tmp_path, "merge", "-q", "--no-edit", "main")
+    assert flow.change_id("topic", tmp_path) == before
+
+    commit_lines("one more edit", n5="also changed")
+    assert flow.change_id("topic", tmp_path) != before
+
+
+def comment(text: str, who: str = "OWNER") -> dict[str, Any]:
+    return {"body": f"{text}{flow.FOOTER}", "author_association": who}
+
+
+@pytest.mark.parametrize(
+    ("comments", "holder"),
+    [
+        ([], None),
+        ([comment("CLAIM a"), comment("CLAIM b")], "a"),
+        ([comment("CLAIM a"), comment("CLAIM b"), comment("RELEASE a")], "b"),
+        ([comment("CLAIM a"), comment("RELEASE a"), comment("CLAIM b"), comment("CLAIM a")], "b"),
+        ([comment("CLAIM a", who="NONE"), comment("CLAIM b")], "b"),
+        ([comment("CLAIM a"), comment("RELEASE a", who="NONE")], "a"),
+        ([comment("I claim that this is wrong")], None),
+    ],
+)
+def test_oldest_open_claim_holds_the_issue(
+    comments: list[dict[str, Any]], holder: str | None
+) -> None:
+    assert flow.claim_holder(comments) == holder
+
+
+class GitHub:
+    """Answers the calls a command makes, and keeps what it wrote."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, issues: list[dict[str, Any]]) -> None:
+        self.issues, self.comments, self.pulls = issues, [comment("CLAIM first")], []
+        self.writes: list[tuple[str, str, Any]] = []
+        monkeypatch.setattr(flow, "api", self.api)
+        monkeypatch.setattr(flow, "api_all", self.api_all)
+
+    def api(self, path: str, method: str = "GET", payload: Any = None) -> Any:
+        if method != "GET":
+            self.writes.append((method, path, payload))
+            if path.endswith("/comments"):
+                self.comments.append({"body": payload["body"], "author_association": "OWNER"})
+        return {"state": "open", "number": 7}
+
+    def api_all(self, path: str, key: str | None = None) -> list[Any]:
+        if path.endswith("/comments"):
+            return self.comments
+        return self.pulls if path.startswith("pulls") else self.issues
+
+
+def test_claiming_a_taken_issue_is_refused_and_leaves_no_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = GitHub(monkeypatch, [])
+    with pytest.raises(flow.Refused, match="already taken by first"):
+        flow.cmd_claim(flow.parser().parse_args(["claim", "3", "--branch", "second"]))
+    flow.cmd_claim(flow.parser().parse_args(["claim", "3", "--branch", "first", "--release"]))
+    assert flow.claim_holder(hub.comments) is None
+
+
+@pytest.mark.parametrize(
+    ("result", "issue_open", "expected"),
+    [
+        ("failure", False, [("POST", "issues")]),
+        ("failure", True, [("POST", "issues/9/comments")]),
+        ("success", True, [("POST", "issues/9/comments"), ("PATCH", "issues/9")]),
+        ("success", False, []),
+        ("cancelled", True, []),
+    ],
+)
+def test_one_issue_follows_the_checks_on_main(
+    result: str, issue_open: bool, expected: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"):
+        monkeypatch.setenv(name, "x")
+    issues = [{"title": "Something else", "number": 8}]
+    issues += [{"title": flow.BROKEN_MAIN, "number": 9}] if issue_open else []
+    hub = GitHub(monkeypatch, issues)
+    flow.cmd_report(flow.parser().parse_args(["report", "--result", result]))
+    assert [(method, path) for method, path, _ in hub.writes] == expected
+
+
+@pytest.mark.parametrize(
+    ("checks", "state"),
+    [
+        (ci(), "green"),
+        ([], "waiting"),
+        (ci()[:1], "waiting"),
+        (ci("in_progress", None), "waiting"),
+        (ci()[:1] + ci(conclusion="failure")[1:], "red"),
+        (ci(conclusion="cancelled"), "cancelled"),
+        (ci()[:1] + ci(conclusion="skipped")[1:], "waiting"),
+    ],
+)
+def test_state_of_main(checks: list[dict[str, Any]], state: str) -> None:
+    assert flow.checks_state(checks) == state
+
+
+def test_broken_main_ends_the_merge_with_its_own_exit_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(flow, "api_all", lambda path, key=None: ci(conclusion="failure"))
+    monkeypatch.setattr(flow, "cmd_merge", lambda args: flow.wait_for_main(HEAD))
+    assert flow.main(["merge", "5"]) == 2
+    assert "FAILED after this merge" in capsys.readouterr().err
