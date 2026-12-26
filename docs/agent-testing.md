@@ -12,8 +12,11 @@ themselves without it.
   what needs the classifier.
 - A new recording in `tests/fixtures/` needs a licence that allows it and a line in the README
   there. Never commit a recording from someone's home.
-- Delete a flaky test only after checking that the flakiness isn't a real fault, and name the
-  lost coverage.
+- If a change alters what a test expects, update the test in the same pull request and say why. A
+  skipped test is not a pass.
+- Delete a flaky test only after checking that the flakiness isn't a real fault, in a pull request
+  of its own that names the lost coverage.
+- Trust the exit code, not a search for "FAIL". Never end your turn while tests run.
 
 After a change to detection or its defaults, also run `tools/evaluate_esc50.py` before and
 after, and put both results in the pull request.
