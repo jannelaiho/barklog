@@ -12,7 +12,8 @@ Barked 3×, 4 min 52 s in total, longest 4 min 10 s at 13:20, listened for 8 h 4
   16:47        40 s    6 bursts  peak 0.80
 ```
 
-(Example output. It also says when it was *not* listening, so silence means silence.)
+(Example output. It also says when it was *not* listening, so a quiet day and
+a dead microphone look different.)
 
 **Status: early.** The code works end to end on recorded barks played through a simulated
 microphone on Linux. It has not yet run on a real Raspberry Pi, on macOS or
@@ -36,7 +37,9 @@ On a Mac, allow the terminal to use the microphone when asked, and use
 ## Raspberry Pi
 
 - Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS (Bookworm or later)
-- any USB microphone
+- a USB microphone that records at 16, 32 or 48 kHz (most do)
+- a network connection at boot: a Pi has no clock of its own, except a Pi 5 with a battery,
+  and logs wrong times until it has fetched the time
 
 ```
 git clone https://github.com/jannelaiho/barklog && cd barklog
@@ -44,7 +47,8 @@ git clone https://github.com/jannelaiho/barklog && cd barklog
 barklog devices                          # find your microphone
 nano ~/.config/barklog/config.toml       # set audio.device
 sudo systemctl restart barklog
-journalctl -fu barklog                   # clap, bark, watch
+journalctl -u barklog                    # any problems?
+barklog today                            # bark, wait 10 s, look
 ```
 
 `install.sh` sets up a service that starts at boot and restarts by itself, for example after
@@ -66,7 +70,7 @@ the microphone was unplugged. If `barklog` is not found, log out and in again.
 All off until you set them in the [config file](config.example.toml).
 
 - **ntfy** and **webhook**: a push when a bout starts, at most one per 15 minutes.
-- **MQTT**: every bout, as JSON on `barklog/event` and as ON/OFF on `barklog/state`. Home
+- **MQTT**: each bout, while the broker is reachable, as JSON on `barklog/event` and as ON/OFF on `barklog/state`. Home
   Assistant finds the sensor by itself. Install with `pip install '.[mqtt]'`; `install.sh`
   already includes it.
 

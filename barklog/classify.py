@@ -37,9 +37,9 @@ def model_path() -> Path:
 
 
 def download_model(path: Path | None = None) -> Path:
-    """Fetch the model once and verify it. Does nothing if it is already there."""
+    """Fetch the model unless an intact copy is already there."""
     path = path or model_path()
-    if path.exists():
+    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == MODEL_SHA256:
         return path
     try:
         with urllib.request.urlopen(MODEL_URL, timeout=60) as response:

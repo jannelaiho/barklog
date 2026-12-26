@@ -16,6 +16,7 @@ fi
 
 sudo=sudo
 [[ $EUID -eq 0 ]] && sudo=
+$sudo apt-get update
 $sudo apt-get install -y libportaudio2 python3-venv
 
 if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then

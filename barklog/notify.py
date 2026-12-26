@@ -5,6 +5,7 @@ Only timestamps, durations and scores are ever sent. Audio never reaches this mo
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import queue
@@ -12,6 +13,7 @@ import threading
 import time
 import urllib.request
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from .config import Config, Mqtt
 from .events import Bout
@@ -19,6 +21,16 @@ from .events import Bout
 log = logging.getLogger(__name__)
 
 RETRY_DELAYS = (0, 5, 30)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would follow by turning the POST into an empty GET: better to fail."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
 
 
 def payload(event: str, bout: Bout) -> dict:
@@ -39,11 +51,11 @@ def _iso(t: float) -> str:
 class Notifier:
     """Sends from a background thread, so a slow network never delays listening."""
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, mqtt: bool = True):
         self.config = config.notify
         self._last_push: float | None = None
         self._queue: queue.Queue = queue.Queue(maxsize=100)
-        self._mqtt = MqttPublisher(config.mqtt) if config.mqtt.host else None
+        self._mqtt = MqttPublisher(config.mqtt) if mqtt and config.mqtt.host else None
         self._worker = None
         if self.config.ntfy_url or self.config.webhook_url:
             self._worker = threading.Thread(target=self._send_all, daemon=True)
@@ -105,18 +117,22 @@ class Notifier:
         for delay in RETRY_DELAYS:
             time.sleep(delay)
             try:
-                with urllib.request.urlopen(request, timeout=10):
+                with _opener.open(request, timeout=10):
                     return True
-            except (OSError, ValueError) as e:
+            except (OSError, ValueError, http.client.HTTPException) as e:
                 error = e
         # The URL may hold a secret topic or token, so only the host is logged.
-        log.error("could not notify %s: %s", request.host, error)
+        log.error("could not notify %s: %s", _host(request), error)
         return False
 
     def send_test(self) -> list[tuple[str, bool]]:
         now = time.time()
         data = payload("test", Bout(now, now, 0.0))
-        return [(r.host, self._send(r)) for r in self.requests(data)]
+        return [(_host(r), self._send(r)) for r in self.requests(data)]
+
+
+def _host(request: urllib.request.Request) -> str:
+    return urlsplit(request.full_url).hostname or "?"
 
 
 class MqttPublisher:

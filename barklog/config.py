@@ -6,6 +6,7 @@ import os
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 class ConfigError(Exception):
@@ -84,14 +85,26 @@ class Config:
             raise ConfigError("detection needs 0 < release <= threshold <= 1")
         if d.min_windows < 1:
             raise ConfigError("detection.min_windows must be at least 1")
-        if d.merge_gap <= 0:
-            raise ConfigError("detection.merge_gap must be positive")
+        if d.merge_gap < 1:
+            raise ConfigError("detection.merge_gap must be at least 1 second")
         if self.notify.min_interval < 0:
             raise ConfigError("notify.min_interval must not be negative")
         for key in ("ntfy_url", "webhook_url"):
+            # The URL may be secret, so the messages never repeat it.
             url = getattr(self.notify, key)
-            if url and not url.startswith(("http://", "https://")):
-                raise ConfigError(f"notify.{key} must start with http:// or https://")
+            if not url:
+                continue
+            if not url.isascii() or not url.isprintable() or " " in url:
+                raise ConfigError(f"notify.{key} has a space or special character in it")
+            try:
+                parts = urlsplit(url)
+                valid = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ConfigError(f"notify.{key} must look like https://host/path")
+            if parts.username is not None:
+                raise ConfigError(f"notify.{key}: user:password@ in the address is not supported")
 
 
 def _coerce(name: str, value, default):
@@ -106,7 +119,8 @@ def _coerce(name: str, value, default):
     else:
         ok = type(value) is type(default)
     if not ok:
-        raise ConfigError(f"{name}: unexpected value {value!r}")
+        # Not repeated in the message: it could be a password.
+        raise ConfigError(f"{name}: expected a {type(default).__name__}")
     return value
 
 

@@ -7,9 +7,18 @@ import pytest
 
 from barklog import cli
 from barklog.capture import CaptureError, Decimator, Window, audio_file, write_wav
-from barklog.classify import HOP, SAMPLE_RATE, WINDOW, Classifier, ModelError, download_model
+from barklog.classify import (
+    HOP,
+    SAMPLE_RATE,
+    WINDOW,
+    Classifier,
+    ModelError,
+    Result,
+    download_model,
+)
 from barklog.config import Config
-from barklog.daemon import listen
+from barklog.daemon import ClipRecorder, listen
+from barklog.events import Bout
 from barklog.notify import Notifier
 from barklog.store import Store
 
@@ -38,8 +47,10 @@ def day_with_a_dog(tmp_path):
     for name, tail in (("baby", 25), ("dog", 25), ("dog", 5)):
         parts += [np.concatenate([w.samples[:HOP] for w in audio_file(FIXTURES / f"{name}.wav")])]
         parts += [np.zeros(tail * SAMPLE_RATE, np.float32)]
+    day = np.concatenate(parts)
+    day += np.random.default_rng(0).normal(0, 2e-4, len(day)).astype(np.float32)  # mic hiss
     path = tmp_path / "day.wav"
-    write_wav(path, np.concatenate(parts))
+    write_wav(path, day)
     return path
 
 
@@ -90,11 +101,9 @@ def test_bout_survives_a_crash(config, classify):
 
 
 def test_gap_in_listening_starts_a_new_session(config):
-    from barklog.classify import Result
-
-    silence = np.zeros(WINDOW, np.float32)
+    hiss = np.full(WINDOW, 0.01, np.float32)
     times = [0, 0.5, 1, 500, 500.5]
-    store = run(config, [Window(t, silence) for t in times], lambda _: Result(0, "Silence"))
+    store = run(config, [Window(t, hiss) for t in times], lambda _: Result(0, "Silence"))
     assert store.db.execute("SELECT COUNT(*) FROM sessions").fetchone() == (2,)
     assert store.listened(0, 1000) == pytest.approx(1.975 + 1.475)
 
@@ -128,3 +137,46 @@ def test_short_file_is_padded(tmp_path):
     write_wav(tmp_path / "short.wav", np.ones(100, np.float32) * 0.1)
     (window,) = audio_file(tmp_path / "short.wav")
     assert len(window.samples) == WINDOW
+
+
+def test_clip_stays_short_after_the_clock_is_set_back(tmp_path):
+    recorder = ClipRecorder(tmp_path)
+    noise = np.full(WINDOW, 0.1, np.float32)
+    hop = HOP / SAMPLE_RATE
+    for start in (10_000, 9_400):
+        for i in range(300):
+            recorder.feed(Window(start + i * hop, noise))
+    recorder.started()
+    recorder.ended(Bout(9_500, 9_501, 0.9))
+    (clip,) = tmp_path.glob("*.wav")
+    assert clip.stat().st_size < 4 * SAMPLE_RATE * 2
+    assert clip.stat().st_mode & 0o077 == 0
+
+
+def test_muted_microphone_is_not_listening(config):
+    def windows():
+        for i in range(400):
+            level = 0.0 if 100 <= i < 300 else 0.01
+            yield Window(i * 0.5, np.full(WINDOW, level, np.float32))
+
+    store = run(config, windows(), lambda _: Result(0, "Silence"))
+    assert store.listened(0, 1000) == pytest.approx(100, abs=2)
+
+
+def test_clock_set_back_while_muted(config):
+    def windows():
+        for i in range(120):
+            yield Window(5000 + i * 0.5, np.full(WINDOW, 0.01, np.float32))
+        for i in range(20):
+            yield Window(5060 + i * 0.5, np.zeros(WINDOW, np.float32))
+        for i in range(200):
+            yield Window(1470 + i * 0.5, np.zeros(WINDOW, np.float32))
+
+    store = run(config, windows(), lambda _: Result(0, "Silence"))
+    assert store.listened(0, 10_000) == pytest.approx(70, abs=2)
+
+
+def test_damaged_model_is_replaced(tmp_path, classify):
+    path = tmp_path / "yamnet.tflite"
+    path.write_bytes(b"")
+    Classifier(download_model(path))

@@ -7,7 +7,7 @@ from barklog import cli
 from barklog import config as configuration
 from barklog.config import ConfigError, Detection
 from barklog.events import Bout
-from barklog.store import Store
+from barklog.store import Store, StoreError
 
 
 @pytest.fixture(autouse=True)
@@ -125,3 +125,45 @@ def test_calibration_report(home, capsys):
     assert "sounded most like: Bark" in capsys.readouterr().out
     cli.main(["calibration", "--clear"])
     assert store.calibration() == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[notify]\nntfy_url = 'http://host/hunter2 topic'",
+        "[notify]\nwebhook_url = 'http://bob:hunter2@host/'",
+        "[notify]\nwebhook_url = 'http://host:hunter2/'",
+        "[mqtt]\npassword = 48151623",
+    ],
+)
+def test_config_errors_never_repeat_secrets(home, line):
+    with pytest.raises(ConfigError) as error:
+        configuration.load(write_config(home, line))
+    assert "hunter2" not in str(error.value) and "48151623" not in str(error.value)
+
+
+def test_overlapping_sessions_count_once(home):
+    store = Store(home / "log.db")
+    store.touch_session(store.start_session(0), 100)
+    store.touch_session(store.start_session(50), 80)
+    store.touch_session(store.start_session(90), 150)
+    assert store.listened(0, 1000) == 150
+
+
+def test_deleted_database_is_noticed(home):
+    store = Store(home / "log.db")
+    store.check_file()
+    (home / "log.db").unlink()
+    with pytest.raises(StoreError):
+        store.check_file()
+    Store(home / "log.db")
+    with pytest.raises(StoreError):
+        store.check_file()
+
+
+def test_only_one_logger_at_a_time(home):
+    pytest.importorskip("fcntl")
+    first, second = Store(home / "log.db"), Store(home / "log.db")
+    first.lock()
+    with pytest.raises(StoreError):
+        second.lock()

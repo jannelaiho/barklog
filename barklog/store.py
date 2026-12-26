@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -34,17 +35,45 @@ CREATE TABLE IF NOT EXISTS calibration (
 """
 
 
+class StoreError(RuntimeError):
+    pass
+
+
 class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch(mode=0o600)
+        self.path = path
+        self._inode = path.stat().st_ino
         self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.execute("PRAGMA secure_delete = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.execute("PRAGMA synchronous = NORMAL")
         self.db.executescript(SCHEMA)
 
     def close(self) -> None:
         self.db.close()
+
+    def lock(self) -> None:
+        """Make sure only one logger writes here. Released when the process ends."""
+        try:
+            import fcntl
+        except ImportError:
+            return  # Windows
+        self._lock = os.open(f"{self.path}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise StoreError("another barklog is already listening, stop it first") from None
+
+    def check_file(self) -> None:
+        """SQLite keeps writing happily to a deleted file, so notice that ourselves."""
+        try:
+            same = self.path.stat().st_ino == self._inode
+        except FileNotFoundError:
+            same = False
+        if not same:
+            raise StoreError("the database file was deleted or replaced, please restart")
 
     def add_bout(self, bout: Bout) -> int:
         cursor = self.db.execute(
@@ -78,10 +107,16 @@ class Store:
 
     def listened(self, since: float, until: float) -> float:
         """Seconds of listening within the range."""
-        row = self.db.execute(
-            "SELECT SUM(MAX(0, MIN(end, ?) - MAX(start, ?))) FROM sessions", (until, since)
-        ).fetchone()
-        return row[0] or 0.0
+        rows = self.db.execute(
+            "SELECT start, end FROM sessions WHERE end > ? AND start < ? ORDER BY start",
+            (since, until),
+        )
+        total, covered = 0.0, since
+        for start, end in rows:  # may overlap if the clock was set back
+            start, end = max(start, covered), min(end, until)
+            total += max(0.0, end - start)
+            covered = max(covered, end)
+        return total
 
     def add_calibration(self, start: float, end: float, score: float, label: str) -> None:
         self.db.execute("INSERT INTO calibration VALUES (?, ?, ?, ?)", (start, end, score, label))
@@ -91,3 +126,4 @@ class Store:
 
     def clear_calibration(self) -> None:
         self.db.execute("DELETE FROM calibration")
+        self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # it may still hold the rows

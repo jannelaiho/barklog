@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import signal
+import sqlite3
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -41,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = configuration.load(args.config)
         return COMMANDS[args.command](args, config) or 0
-    except (ConfigError, CaptureError, ModelError, RuntimeError) as e:
+    except (ConfigError, CaptureError, ModelError, RuntimeError, sqlite3.Error) as e:
         print(f"barklog: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -53,15 +54,19 @@ def cmd_run(args, config: Config) -> None:
     from .notify import Notifier
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    log = logging.getLogger("barklog")
+    # Show barks live in a terminal, but keep them out of the system journal.
+    if sys.stderr.isatty():
+        log.setLevel(logging.DEBUG)
     config.storage.save_clips |= args.save_clips
     download_model()
     classify = Classifier()
     store = Store(config.database)
+    store.lock()
     notifier = Notifier(config)
 
     # systemd stops with SIGTERM: leave through the same clean path as Ctrl+C.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    log = logging.getLogger("barklog")
     log.info("listening, threshold %.2f, log in %s", config.detection.threshold, config.database)
     if config.storage.save_clips:
         log.warning("saving audio clips to %s", config.clips_dir)
@@ -145,7 +150,7 @@ def cmd_devices(args, config: Config) -> None:
 def cmd_test_notify(args, config: Config) -> int:
     from .notify import Notifier
 
-    results = Notifier(config).send_test()
+    results = Notifier(config, mqtt=False).send_test()
     if not results:
         print("Neither notify.ntfy_url nor notify.webhook_url is set.")
         return 1

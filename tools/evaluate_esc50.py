@@ -4,6 +4,7 @@
     python tools/evaluate_esc50.py ESC-50
 
 Needs ffmpeg. The set is CC BY-NC, so it is not part of this repository.
+Uses every dog clip and the first 8 clips of each of the 49 other sounds.
 """
 
 import csv
@@ -30,6 +31,13 @@ def main(root: Path) -> None:
     with open(root / "meta" / "esc50.csv") as f:
         listed = [(r["category"], root / "audio" / r["filename"]) for r in csv.DictReader(f)]
     listed = [(category, path) for category, path in listed if path.exists()]
+    seen: Counter[str] = Counter()
+    chosen = []
+    for category, path in listed:
+        seen[category] += 1
+        if category == "dog" or seen[category] <= 8:
+            chosen.append((category, path))
+    listed = chosen
     with ThreadPoolExecutor() as pool:
         for (category, _), clip in zip(listed, pool.map(load, listed), strict=True):
             (dogs if category == "dog" else others).append((category, clip))

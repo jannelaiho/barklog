@@ -1,4 +1,5 @@
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -73,7 +74,7 @@ def test_failure_is_logged_without_the_secret_topic(monkeypatch, caplog):
     monkeypatch.setattr(notify, "RETRY_DELAYS", (0,))
     config = Config()
     config.notify.ntfy_url = "http://127.0.0.1:9/secret-topic"
-    assert Notifier(config).send_test() == [("127.0.0.1:9", False)]
+    assert Notifier(config).send_test() == [("127.0.0.1", False)]
     assert "could not notify" in caplog.text and "secret-topic" not in caplog.text
 
 
@@ -81,3 +82,39 @@ def test_silent_by_default():
     notifier = Notifier(Config())
     notifier.started(Bout(1000, 1001, 0.8))
     assert notifier._worker is None and notifier._mqtt is None
+
+
+def test_redirect_counts_as_a_failure(server, monkeypatch):
+    monkeypatch.setattr(notify, "RETRY_DELAYS", (0,))
+    server.failures.append(301)
+    config = config_for(server, webhook_url="")
+    assert Notifier(config).send_test() == [("127.0.0.1", False)]
+
+
+def test_garbage_response_does_not_stop_later_pushes(monkeypatch):
+    monkeypatch.setattr(notify, "RETRY_DELAYS", (0,))
+    hits = []
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+
+        def serve():
+            for reply in (b"garbage\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"):
+                connection, _ = listener.accept()
+                with connection:
+                    hits.append(connection.recv(4096))
+                    connection.sendall(reply)
+
+        threading.Thread(target=serve, daemon=True).start()
+        config = Config()
+        config.notify.ntfy_url = f"http://127.0.0.1:{listener.getsockname()[1]}/t"
+        config.notify.min_interval = 0
+        notifier = Notifier(config)
+        notifier.started(Bout(1000, 1001, 0.8))
+        notifier.started(Bout(1100, 1101, 0.8))
+        notifier.close()
+    assert len(hits) == 2
+
+
+def test_test_notify_never_touches_mqtt():
+    config = Config()
+    config.mqtt.host = "127.0.0.1"
+    assert Notifier(config, mqtt=False)._mqtt is None

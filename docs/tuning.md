@@ -14,7 +14,7 @@ barklog run --calibrate          # leave it running, stop with Ctrl+C
 barklog calibration
 ```
 
-This logs bouts as usual, plus every sound that looked even faintly like a dog. The report
+Over SSH, start it inside `tmux`, or it stops when you disconnect. This logs bouts as usual, plus every sound that looked even faintly like a dog. The report
 shows how many bouts each threshold would have given, and lists the candidates with their time
 and what else they sounded like. Mark the ones you know were your dog, and set
 `detection.threshold` between those and the rest.
@@ -30,6 +30,10 @@ you are done: `barklog calibration --clear`. Then `sudo systemctl start barklog`
 | Neighbour's dog | Usually quieter, so it scores lower: raise the threshold. |
 | Single clicks, doorbell, dishes | `min_windows = 2`. Very short single barks may then be missed. |
 | Crying baby, birds | Raise the threshold to 0.5 or 0.6. |
+
+If `barklog today` shows much less listening time than expected, the microphone may switch itself
+off in a quiet room. More than 30 seconds of exact digital silence counts as not listening. Barks
+are still caught.
 
 If barks are missed, move the microphone closer before you lower the threshold.
 
