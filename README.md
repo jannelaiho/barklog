@@ -64,8 +64,9 @@ barklog today                            # bark, wait 10 s, look
 `install.sh` sets up a service that starts at boot and restarts by itself, for example after
 the microphone was unplugged. If `barklog` is not found, log out and in again.
 
-No network where the Pi is, and you set its clock by hand? barklog can't tell that the time is right
-and keeps waiting. Run `sudo systemctl edit barklog`, add this with your own user name, and restart it.
+If the Pi can't fetch the time, because there is no network or it blocks time servers (NTP), and it
+has no clock battery either, barklog keeps waiting, even if you set the clock by hand. To turn the
+wait off, run `sudo systemctl edit barklog`, add this with your own user name, and restart it.
 After a power cut you then have to set the clock before you can trust the times.
 
 ```
