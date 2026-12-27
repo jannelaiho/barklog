@@ -316,7 +316,7 @@ def test_another_dog_is_only_logged(tmp_path):
     windows = [Window(start, sound) for start, *_ in windows_of(timeline)]
     results = iter([Result(score, "", own=own) for score, own in timeline])
     store, told = Store(config.database), Told()
-    listen(windows, lambda _: next(results), config, store, told)
+    listen(windows, lambda *_: next(results), config, store, told)
     assert [b.start for b in store.bouts(0, 1e10)] == [1014.5]
     assert [(b.start, b.kind) for b in store.other_sounds(0, 1e10)] == [(1000.0, OTHER_DOG)]
     assert told.kinds == [BARKING, BARKING]

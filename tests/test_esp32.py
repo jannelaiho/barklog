@@ -35,9 +35,9 @@ def test_the_cut_network_hears_the_same(model):
     windows = [w.samples for name in ("dog", "baby") for w in audio_file(FIXTURES / f"{name}.wav")]
     expected = [ours(w).score for w in windows]
     assert max(expected) > 0.5 and min(expected) < 0.05
-    # The code for such boards rounds a little differently. docs/esp32.md has how much.
-    margin = 0.04 if board.micro else 0.02
-    assert [board(w).score for w in windows] == pytest.approx(expected, abs=margin)
+    # The code for such boards rounds a little differently. Measured with tflite-micro, these
+    # two recordings come out at most 0.016 apart. docs/esp32.md has the same for 432 other clips.
+    assert [board(w).score for w in windows] == pytest.approx(expected, abs=0.02)
 
 
 def test_the_picture_is_the_one_the_model_makes_itself(model):

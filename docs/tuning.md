@@ -220,8 +220,8 @@ windows that need the second run, from `tools/evaluate_esp32.py` on ESC-50 and M
 
 | | Second run needed |
 |---|---|
-| Speech, 60 hours | 0.8% of the windows |
-| Music, 42 hours | fewer than 0.05% |
+| Speech, 60.4 hours | 0.8% of the windows |
+| Music, 42.6 hours | fewer than 0.05% |
 | 392 clips of other sounds | 5% |
 | 40 dog clips | 70% |
 | Same, rain 10 dB below the bark | 49% |
@@ -229,8 +229,8 @@ windows that need the second run, from `tools/evaluate_esp32.py` on ESC-50 and M
 - The log stayed the same. That was checked once, with a script that is not kept here: every bout in the
   ESC-50 clips above and in MUSAN, with its times and peak, also with a lower `release`, one window in a
   row, other dogs kept apart or other sounds on. So did the rows that `--calibrate` stores.
-- On the cloud computer where this was measured, a window without the second run took 0.9 ms of computing
-  and one with it 2.5 ms. Removing the noise is part of the difference. Nobody has timed it on a Raspberry
+- On the cloud computer where this was measured, a window without the second run took 0.95 ms of computing
+  and one with it 2.55 ms. Removing the noise is part of the difference. Nobody has timed it on a Raspberry
   Pi, where both take longer.
 - The tool starts a window twice as often as barklog does, which hardly changes the shares.
 - `--calibrate` stores scores from 0.05, so it needs the second run a little more often. Other sounds have a
