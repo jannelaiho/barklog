@@ -238,6 +238,8 @@ def cmd_calibration(args, config: Config) -> None:
     if not rows:
         print("No calibration data yet. Run `barklog run --calibrate` for a day first.")
         return
+    if config.detection.only_own_dog:
+        print("This counts every dog, not only your own.")
     print("Bouts you would have logged at each threshold:")
     for threshold in (CALIBRATION_FLOOR, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7):
         mark = "  <- current" if abs(threshold - config.detection.threshold) < 1e-6 else ""
@@ -287,17 +289,22 @@ def barks_in(folder: Path, classify: Classifier, threshold: float) -> list[np.nd
         files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
     except OSError as e:
         raise LearningError(f"cannot read the folder {folder}: {e.strerror}") from e
+    print(f"Listening to {plural(len(files), 'recording')} in {folder}.", flush=True)
     found = []
     for path in files:
-        rows = [
-            classify.scores(window.samples)
-            for window in audio_file(path)
-            if classify(window.samples).score >= threshold
-        ]
+        try:
+            rows = [
+                classify.scores(window.samples)
+                for window in audio_file(path)
+                if classify(window.samples).score >= threshold
+            ]
+        except CaptureError as e:
+            print(f"Leaving out {path.name}: {str(e).splitlines()[0]}", flush=True)
+            continue
         if rows:
             found.append(np.array(rows))
         else:
-            print(f"No barking in {path.name}, leaving it out.")
+            print(f"Leaving out {path.name}: no barking in it.", flush=True)
     return found
 
 

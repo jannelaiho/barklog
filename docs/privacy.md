@@ -17,7 +17,7 @@ rm ~/.local/share/barklog/barklog.db*
 sudo systemctl start barklog
 ```
 
-In Docker the log, the model and any clips are in a volume. The administrator of the computer can read
+In Docker the log, the model, any clips and what `learn-dog` learned are in a volume. The administrator of the computer can read
 it, and so can anyone who may use Docker, and user 1000 while barklog runs, because barklog runs as
 that user. That is usually you. Your settings stay in `docker/config`. To delete everything
 but them, stop barklog and any open web page, then delete the volume. The last command gives an
@@ -52,8 +52,8 @@ command shows is also kept in Docker's own log until that command ends, except f
   and no speech can be made from them. The recordings are yours to delete. Saving them in the first place is `save_clips`, below.
 - **`only_own_dog`**: other dogs are stored as "another dog", with the same facts as a bout of barking.
   Without the setting they are stored too, as barking. `barklog web`, `today`, `week` and
-  `barklog digest` show them. No push, MQTT message or daily digest that is sent mentions them, and
-  `save_clips` doesn't save them.
+  `barklog digest` show them. No push, MQTT message or daily digest that is sent mentions them. They get no
+  clips of their own, but one that barks within about 10 seconds of your dog can be heard in the clip of yours.
 - **ntfy, webhook, MQTT**: a message with the kind of sound, the time and the score of a bout, and
   over MQTT its duration. Never audio. This does leave your home if the server is outside it. Topics on the
   public ntfy.sh server can be read by anyone who guesses the name, and a barking dog can hint

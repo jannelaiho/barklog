@@ -14,7 +14,7 @@ from barklog.capture import Window, audio_file, write_wav
 from barklog.classify import SAMPLE_RATE, WINDOW, ModelError, Result, download_model
 from barklog.config import Config, Detection, data_dir
 from barklog.daemon import listen
-from barklog.events import BARKING, OTHER_DOG, Bout, BoutTracker
+from barklog.events import BARKING, OTHER_DOG, Bout, BoutTracker, Whose
 from barklog.own_dog import SCORES, OwnDog, check, learn, own_dog_path
 from barklog.sounds import Trackers
 from barklog.store import Store
@@ -71,25 +71,48 @@ def made_up_day(seed):
     rng = random.Random(seed)
     t, day = 1000.0, []
     for _ in range(400):
-        t += rng.choice([0.5] * 40 + [5, 30, -3, -40])
-        score = rng.choice([0, 0, 0.08, 0.2, 0.9])
+        t += rng.choice([0.5] * 60 + [5, 30, -3, -40])
+        score = rng.choice([0, 0.08, 0.2, 0.9, 0.9])
         day.append((t, t + 0.975, score, rng.uniform(-1, 1)))
     return day
 
 
 @pytest.mark.parametrize("min_windows", [1, 2, 3])
-@pytest.mark.parametrize("release", [0.05, 0.1])
-def test_no_bark_gets_lost_between_the_dogs(min_windows, release):
-    settings = {"min_windows": min_windows, "release": release}
+@pytest.mark.parametrize(("threshold", "release"), [(0.1, 0.1), (0.1, 0.05), (0.5, 0.1)])
+def test_no_bark_gets_lost_between_the_dogs(monkeypatch, threshold, release, min_windows):
+    settings = {"threshold": threshold, "release": release, "min_windows": min_windows}
     for seed in range(20):
         day = made_up_day(seed)
         all_mine = [(start, end, score, 1.0) for start, end, score, _ in day]
         assert logged(all_mine, **settings) == plain(day, **settings)
-        # Whoever it was, every burst is logged as someone's, with the same start and peak.
-        expected, found = plain(day, **settings), logged(day, **settings)
-        assert {b.start for b in expected} <= {b.start for b in found}
-        assert sum(b.bursts for b in found) >= sum(b.bursts for b in expected)
-        assert max(b.peak for b in found) == max(b.peak for b in expected)
+
+        # Whoever it was: what the two dogs get together is what a single tracker finds.
+        whose = Whose(Detection(**settings))
+        shared = [w for window in day for w in whose.update(*window)] + whose.finish()
+        assert [w[:2] for w in shared] == [w[:2] for w in day]
+        assert all(min(scores.values()) == 0 for _, _, scores in shared)
+        together = BoutTracker(whose.taken)
+        changes = [c for a, b, s in shared for c in together.update(a, b, max(s.values()))]
+        found = [c.bout for c in changes + together.finish() if c.kind == "ended"]
+        assert found == plain(day, **settings)
+
+
+def test_a_quieter_dog_taking_over_is_logged_with_a_raised_threshold():
+    timeline = [(0.9, -1.0)] * 4 + [(0.3, 1.0)] * 40
+    other, own = logged(windows_of(timeline), threshold=0.4, release=0.1)
+    assert (other.kind, own.kind) == (OTHER_DOG, BARKING)
+    assert own.start - other.end < 0 and own.duration > 16
+
+
+def test_the_whole_start_of_a_bark_decides():
+    found = logged(windows_of([(0.9, -1.0), (0.9, 0.5), QUIET]))
+    assert found == [Bout(1000.0, 1001.475, 0.9, kind=OTHER_DOG)]
+
+
+def test_faint_sounds_have_no_say_in_whose_bark_it_is():
+    timeline = [(0.15, -1.0)] * 10 + [(0.9, 1.0)] * 4
+    found = logged(windows_of(timeline), threshold=0.4, release=0.1)
+    assert [b.kind for b in found] == [BARKING]
 
 
 def voices(seed, tilt, recordings=8, windows=10):
@@ -164,12 +187,14 @@ def test_learn_dog_on_real_sound(home, capsys):
     record(home / "mine", 1.0)
     record(home / "others", 1.3)
     record(home / "new", 1.3, count=1)
+    (home / "mine" / "desktop.ini").write_text("not a recording")
     learning = ["learn-dog", "--mine", str(home / "mine"), "--others", str(home / "others")]
 
     assert cli.main(["analyze", str(DOG)]) == 1  # nothing learned yet, and that is said
     assert "run `barklog learn-dog` first" in capsys.readouterr().err
     assert cli.main(learning) == 0
-    assert "your dog: 6 of 6 right" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Leaving out desktop.ini: cannot read" in out and "your dog: 6 of 6 right" in out
     assert sorted(p.name for p in data_dir().iterdir()) == ["own-dog.json", "yamnet.tflite"]
 
     assert cli.main(["analyze", str(DOG)]) == 0

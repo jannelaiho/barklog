@@ -155,12 +155,12 @@ gets 50%.
 | Only a threshold, the best for each pair | 57% | 54% | 54% | 52% |
 | **Learned from all recordings** | **83%** | **87%** | **73%** | **70%** |
 | Your own dog | 83% | 87% | 72% | 70% |
-| The other dog | 84% | 87% | 73% | 70% |
-| Pairs that `learn-dog` accepts | 82 of 90 | 84 of 90 | 147 of 200 | 118 of 200 |
-| Learned, only those pairs | 84% | 88% | 76% | 73% |
-| One pair in ten is below | 72% | 79% | 56% | 57% |
-| Learned from 60 s of each dog | 81% | 85% | 73% | 70% |
-| Learned from 20 s of each dog | 76% | 80% | 71% | 70% |
+| The other dog | 83% | 87% | 73% | 70% |
+| Pairs that `learn-dog` accepts | 82 of 90 | 84 of 90 | 120 of 200 | 99 of 200 |
+| Learned, only those pairs | 84% | 87% | 77% | 73% |
+| One pair in ten is below | 71% | 79% | 55% | 58% |
+| Learned from 60 s of each dog | 80% | 84% | too few dogs | too few dogs |
+| Learned from 20 s of each dog | 77% | 78% | 70% | 68% |
 | Clips of the other dog with any of it logged as yours | 33% | 24% | 28% | 30% |
 | Two dogs taking turns, both logged | 74% | 71% | 31% | 30% |
 
@@ -169,18 +169,22 @@ taken for your own:
 
 | Other dogs it learned | Yin and McCowan | Same, equal noise | DogSpeak | Same, equal noise |
 |---|---|---|---|---|
-| 1 | 55% | 53% | 46% | 45% |
-| 3 | 61% | 65% | 58% | 59% |
-| 6 | 58% | 71% | 65% | 63% |
+| 1 | 41% | 58% | 47% | 56% |
+| 3 | 57% | 66% | 59% | 59% |
+| 6 | 65% | 68% | 62% | 62% |
 
 - "Equal noise" means that every clip is made equally loud and gets the same white noise, 20 dB below the
   bark. Otherwise barklog could tell the dogs apart by the room or the microphone. The noise can't hide all
   of that.
-- DogSpeak clips last about a second, so there is less to go by. For two dogs taking turns, one clip of each
+- DogSpeak clips last about a second, and there is about half a minute of barking to learn from for most
+  dogs, so there is less to go by. For two dogs taking turns, one clip of each
   was played with about 2 seconds between them.
 - In a real home, distance and walls make the two dogs differ more than here, which may help, and other
   noise may hurt. Nobody has tried it.
 - Clips in which barklog hears no dog at all are left out. Nobody has listened to the clips.
+- The last table and the rows with 60 and 20 seconds use random picks. Another run of them came out up to
+  14 percentage points different for a single number, and mostly within 5.
+- Only the default threshold was measured.
 - The settings were chosen on the same recordings, so the numbers are a little optimistic.
 
 It works on YAMNet's 521 scores for each window, with one weight for each score. The last 8

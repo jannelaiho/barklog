@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .config import Detection
 
@@ -104,15 +104,19 @@ class BoutTracker:
 class Whose:
     """Gives each bark to your own dog or to another, by the last few windows with barking.
 
-    It recognises the start of a burst like BoutTracker does, and holds the windows back until
-    then. So all of them go to the same dog, and no bark is lost between the two."""
+    It finds the bursts with the same rules as BoutTracker, and holds the first windows back until
+    it is sure there is one. Each window of a burst then goes to exactly one of the two dogs. So
+    their trackers must take whatever they get here: `taken` has the settings for that."""
 
     def __init__(self, settings: Detection):
         self._settings = settings
-        self._recent: deque[float] = deque(maxlen=MEMORY)
-        self._last = 0.0  # window with barking
+        self.taken = replace(settings, threshold=settings.release, min_windows=1)
+        self._votes: deque[float] = deque(maxlen=MEMORY)
+        self._previous = self._last_bark = 0.0
         self._barking = False
-        self._held: list[tuple[float, float, float]] = []
+        self._mine = True
+        self._doubts = 0  # windows in a row in which the votes were for the other of the two
+        self._held: list[tuple[float, float, float, float]] = []
 
     def update(
         self, start: float, end: float, score: float, own: float
@@ -120,32 +124,48 @@ class Whose:
         """Feed one analysis window. Returns windows with a score for each of the two."""
         s = self._settings
         ready = []
-        if not 0 <= start - self._last < s.merge_gap:  # also when sound was lost or the clock set
+        if not 0 <= start - self._previous < s.merge_gap:  # sound was lost or the clock changed
             ready = self.finish()
-        if score >= s.release:
-            self._recent.append(own)
-            self._last = start
-        self._held.append((start, end, score))
+        elif start - self._last_bark >= s.merge_gap:
+            self._votes.clear()  # the next bark is another bout, so perhaps another dog
+        self._previous = start
+
+        self._held.append((start, end, score, own))
         if self._barking:
             self._barking = score >= s.release
+            if self._barking:
+                self._vote(start, own)
+                self._doubts = 0 if (sum(self._votes) >= 0) == self._mine else self._doubts + 1
+                if self._doubts >= s.min_windows:
+                    self._decide()
         elif score >= s.threshold:
             if len(self._held) < s.min_windows:
                 return ready
             self._barking = True
+            for at, _, _, vote in self._held:
+                self._vote(at, vote)
+            self._decide()
         return ready + self._release()
 
     def finish(self) -> list[tuple[float, float, dict[str, float]]]:
         """Forget which dog it was: the next bark may be another's."""
         ready = self._release()
         self._barking = False
-        self._recent.clear()
+        self._votes.clear()
         return ready
+
+    def _vote(self, start: float, own: float) -> None:
+        self._votes.append(own)
+        self._last_bark = start
+
+    def _decide(self) -> None:
+        self._mine = sum(self._votes) >= 0
+        self._doubts = 0
 
     def _release(self) -> list[tuple[float, float, dict[str, float]]]:
         held, self._held = self._held, []
-        mine = self._barking and sum(self._recent) >= 0
-        other = self._barking and not mine
+        mine, other = self._barking and self._mine, self._barking and not self._mine
         return [
             (start, end, {BARKING: score * mine, OTHER_DOG: score * other})
-            for start, end, score in held
+            for start, end, score, _ in held
         ]

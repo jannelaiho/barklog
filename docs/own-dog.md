@@ -39,8 +39,8 @@ It learns from part of the recordings, tries itself on the rest, and says how of
 
 ```
 Checked on recordings kept aside while learning:
-  your dog: 45 of 47 right
-  others:   42 of 56 right
+  your dog: 43 of 47 right
+  others:   44 of 56 right
 ```
 
 If it gets less than two thirds of either side right, it saves nothing. Then more recordings from
@@ -63,7 +63,8 @@ Barked 1×, 40 s in total, longest 40 s at 16:47, listened for 8 h 41 min. Also 
   16:47        40 s     6 bursts  peak 0.80  barking
 ```
 
-No message mentions another dog, and no clip of it is saved. `barklog analyze` uses the setting too, so
+No message mentions another dog, and with `save_clips` on it gets no clips of its own. It can still be
+heard in a clip of your dog, if it barks within about 10 seconds. `barklog analyze` uses the setting too, so
 you can try it on a recording first. What was logged before stays as it was.
 
 If both dogs bark within a few seconds, all of it may be logged as one of them. It takes a few seconds
@@ -71,7 +72,9 @@ of barking to change its mind.
 
 ## 4. Delete the recordings
 
-barklog doesn't need them any more. Keep them only if you want to add to them later: `learn-dog` starts
+barklog doesn't need them any more. Delete your two folders, **and also the originals** in
+`~/.local/share/barklog/clips`. They are still there, with the ones you left out, and barklog never deletes
+clips. Keep recordings only if you want to add to them later: `learn-dog` starts
 from scratch each time. What it learned is in `~/.local/share/barklog/own-dog.json`. To make it forget,
 set `only_own_dog = false` and delete that file.
 
@@ -84,5 +87,10 @@ and `dogs/others`, and run:
 docker compose run --rm -v "$PWD/dogs:/dogs:ro" barklog learn-dog --mine /dogs/mine --others /dogs/others
 ```
 
-The saved clips in the volume have to be deleted separately:
-`docker compose exec barklog rm -r /data/barklog/clips`. These commands have not been tried yet.
+If it says "Permission denied", run `chmod -R a+rX dogs` first: the container runs as user 1000. Then set
+`only_own_dog = true` in `docker/config/config.toml` and run `docker compose restart`.
+
+The originals in the volume have to be deleted separately:
+`docker compose exec barklog rm -r /data/barklog/clips`. What barklog learned is in
+`/data/barklog/own-dog.json`, and `rm` in the same way deletes that. These commands have not been
+tried yet.

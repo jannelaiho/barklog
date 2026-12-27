@@ -54,7 +54,8 @@ class Trackers:
             self._trackers[kind] = BoutTracker(settings, kind)
         self._whose = Whose(config.detection) if config.detection.only_own_dog else None
         if self._whose:
-            self._trackers[OTHER_DOG] = BoutTracker(config.detection, OTHER_DOG)
+            for kind in (BARKING, OTHER_DOG):
+                self._trackers[kind] = BoutTracker(self._whose.taken, kind)
 
     def update(
         self, start: float, end: float, scores: dict[str, float], own: float | None = None

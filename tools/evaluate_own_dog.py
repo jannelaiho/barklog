@@ -18,6 +18,7 @@ import csv
 import hashlib
 import io
 import multiprocessing
+import os
 import re
 import sys
 import time
@@ -35,7 +36,7 @@ from barklog.capture import audio_file
 from barklog.classify import HOP, SAMPLE_RATE, WINDOW, Classifier, Result, download_model
 from barklog.config import Config, Detection
 from barklog.events import BARKING, Bout
-from barklog.own_dog import FEWEST_RECORDINGS, GOOD_ENOUGH, OwnDog, check, learn
+from barklog.own_dog import FEWEST_RECORDINGS, FEWEST_WINDOWS, GOOD_ENOUGH, OwnDog, check, learn
 from barklog.sounds import Trackers
 
 YIN = "https://archive.org/download/dog_barks/dog_barks.zip"
@@ -44,6 +45,7 @@ DOGSPEAK = "https://huggingface.co/datasets/ArlingtonCL2/DogSpeak_Dataset/resolv
 DOGS, CLIPS = 40, 30  # from DogSpeak: dogs, and clips of each to learn from and to try
 
 PAIRS = 200
+FEWEST_PAIRS = 20  # for a number that means something
 THRESHOLD = Detection().threshold
 THRESHOLDS = np.arange(THRESHOLD, 1, 0.02)
 SECONDS = (20, 60)  # of barking to learn from, besides all there is
@@ -183,6 +185,8 @@ def reaches(clip: Heard, threshold: float) -> bool:
 def main(root: Path) -> None:
     download_model()
     tests = []
+    # Every process would otherwise use all cores, and they would slow each other down.
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     for name, clips in (("Yin and McCowan", yin(root)), ("DogSpeak", dogspeak(root))):
         with multiprocessing.get_context("spawn").Pool() as pool:
             heard = pool.map(hear, [c.path for c in clips], chunksize=16)
@@ -216,7 +220,7 @@ def compare(clips: list[Clip], heard: list[Heard]) -> None:
         rows = [h.barks for h in early[dog]]
         if seconds is None:
             return rows
-        chosen, left = [], int(seconds * SAMPLE_RATE / HOP)
+        chosen, left = [], windows(seconds)
         most = left // FEWEST_RECORDINGS
         for i in rng.permutation(len(rows)):
             # From at least as many recordings as learn-dog asks for.
@@ -251,7 +255,12 @@ def compare(clips: list[Clip], heard: list[Heard]) -> None:
         both.append(np.mean([len({b.kind for b in bouts(list(t), model)}) == 2 for t in turns]))
         right = check(barks(own), barks(other))
         enough = zip(right, (early[own], early[other]), strict=True)
-        accepted.append(all(n >= GOOD_ENOUGH * len(side) for n, side in enough))
+        accepted.append(
+            all(
+                n >= GOOD_ENOUGH * len(side) and sum(len(h.barks) for h in side) >= FEWEST_WINDOWS
+                for n, side in enough
+            )
+        )
     print(f"{'':<42}{'own dog':>9}{'other dog':>11}{'both':>6}")
     show("only a threshold, the best for both", alone)
     show("learned from all recordings", learned)
@@ -262,11 +271,17 @@ def compare(clips: list[Clip], heard: list[Heard]) -> None:
     print(f"  clips of the other dog with any of it logged as your own: {np.mean(stray):.0%}")
     print(f"  one clip of each in turn, both dogs logged: {np.mean(both):.0%}")
     for seconds in SECONDS:
+        long = {d for d in dogs if sum(map(len, barks(d, seconds))) >= windows(seconds)}
         rows = [
             judge(own, [other], learn(barks(own, seconds), barks(other, seconds)))
             for own, other in pairs
+            if {own, other} <= long
         ]
-        show(f"learned from {seconds} s of each", rows)
+        title = f"learned from {seconds} s of each, {len(rows)} pairs"
+        if len(rows) < FEWEST_PAIRS:
+            print(f"{title}: too few with that much barking")
+        else:
+            show(title, rows)
 
     for count in (1, 3, 6):
         rows = []
@@ -275,6 +290,10 @@ def compare(clips: list[Clip], heard: list[Heard]) -> None:
             model = learn(barks(own), [row for dog in rest[:count] for row in barks(dog)])
             rows.append(judge(own, rest[count:][:3], model))
         show(f"another dog than the {count} it learned", rows)
+
+
+def windows(seconds: float) -> int:
+    return int(seconds * SAMPLE_RATE / HOP)
 
 
 def show(name: str, rows: list[list[float]]) -> None:
