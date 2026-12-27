@@ -182,16 +182,16 @@ def wav_that_says_it_is_empty(path, rest):
 
 
 # Silence looks like a row of empty chunks without a name.
-@pytest.mark.parametrize("start", [b"", bytes(8000)])
-def test_wav_with_length_0_in_the_header_is_read_in_full(tmp_path, ffmpeg, caplog, start):
+@pytest.mark.parametrize("volume", [1, 0])
+def test_wav_with_length_0_in_the_header_is_read_in_full(tmp_path, ffmpeg, caplog, volume):
     # The stand-in reads like the real ffmpeg here: all that follows the 44 bytes of header.
     ffmpeg(
         "import array\n"
         "pcm = array.array('h', open(sys.argv[sys.argv.index('-i') + 1], 'rb').read()[44:])\n"
         "array.array('f', (s / 32768 for s in pcm)).tofile(sys.stdout.buffer)"
     )
-    write_wav(tmp_path / "right.wav", noise(WINDOW + 3 * HOP))
-    pcm = start + (tmp_path / "right.wav").read_bytes()[44:]
+    write_wav(tmp_path / "right.wav", volume * noise(WINDOW + 3 * HOP))
+    pcm = (tmp_path / "right.wav").read_bytes()[44:]
     path = wav_that_says_it_is_empty(tmp_path / "lost_power.wav", pcm)
 
     samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
