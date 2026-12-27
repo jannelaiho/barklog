@@ -39,7 +39,8 @@ sound. If you run `barklog run` in a terminal yourself, it shows barks there.
   which hours your dog usually barks. That shows when your home may be empty. Only this computer can
   open it, and only while the command runs. The link holds a random key, new each time, because
   other users of the computer and web pages in your browser could otherwise reach it too. The page
-  loads nothing from the internet, and stores nothing. Your browser keeps the link and the days you
+  loads nothing from the internet, and
+  the command stores nothing, except that it creates an empty log if there is none. Your browser keeps the link and the days you
   looked at in its history, and sends them along if it syncs that. If you click the link in a
   terminal, other users of the computer may see it for a moment in the list of running programs.
 - **`barklog web --lan`**: the same page, for other devices on your network too, such as your

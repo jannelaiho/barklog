@@ -244,10 +244,10 @@ def day_list(bouts: list[Bout], missing: list[Span]) -> str:
     )
 
 
-def no_barks(listened: float, missed: float) -> str:
-    """The marks for a day without barks: grey for the share that was not listened to, so
-    that a few minutes of listening never pass for a quiet day."""
-    if missed < SMALLEST_GAP:
+def heard_strip(listened: float, missed: float) -> str:
+    """The strip under a day: a line, and grey for the share of the day that was not listened to,
+    so that a few minutes of listening never pass for a whole day."""
+    if listened and missed < SMALLEST_GAP:
         return '<i class="heard"></i>'
     if listened < SMALLEST_GAP:
         return '<i class="gap" style="width:100%"></i>'
@@ -264,7 +264,7 @@ def days_view(totals: list[DayTotal], shown: date) -> str:
             tip = f"Barked {times}, {span(t.barked)} in all"
             mark = f'<i class="bark" style="height:{t.bouts / top:.1%}"></i>'
         else:
-            tip, mark = "No barks", no_barks(t.listened, t.missed)
+            tip, mark = "No barks", ""
         tip += f", listened for {span(t.listened)}"
         if t.missed >= SMALLEST_GAP:
             tip += f", not listening for {span(t.missed)}"
@@ -274,7 +274,8 @@ def days_view(totals: list[DayTotal], shown: date) -> str:
         label = f"<span{side}>{t.day.day} {t.day:%b}</span>" if t.day.weekday() == 0 else ""
         current = ' aria-current="date"' if t.day == shown else ""
         bars.append(
-            f'<li><a href="?day={t.day}" aria-label="{tip}" data-tip="{tip}"{current}>{mark}</a>'
+            f'<li><a href="?day={t.day}" aria-label="{tip}" data-tip="{tip}"{current}>'
+            f"<span>{mark}</span><span>{heard_strip(t.listened, t.missed)}</span></a>"
             f"{label}</li>"
         )
     scale = f'<div class="top">{top}</div>' if top else ""
@@ -373,12 +374,15 @@ details th{color:var(--soft);font-size:.9rem}
 .days{position:relative;padding-top:1.25rem}
 .days ol{display:grid;grid-template-columns:repeat(28,1fr);height:9.5rem}
 .days li{position:relative;padding-bottom:1.5rem}
-.days a{display:flex;align-items:flex-end;height:100%;padding:0 1px;
-border-bottom:1px solid var(--grid)}
-.days a:hover,.days a[aria-current]{background:var(--grid)}
+.days a{display:flex;flex-direction:column;height:100%}
+.days a span{display:flex;padding:0 1px}
+.days a span:first-child{flex:1;align-items:flex-end;min-height:0}
+.days a span+span{height:.65rem;padding-top:2px;align-items:center;
+border-top:1px solid var(--grid)}
+.days a:hover span:first-child,.days a[aria-current] span:first-child{background:var(--grid)}
 .days .bark{width:100%;background:var(--b4);border-radius:3px 3px 0 0;min-height:3px}
-.days .heard{flex:1;height:2px;background:var(--pen)}
-.days .gap{height:.75rem;background:var(--off)}
+.days .heard{flex:1;height:1px;background:var(--pen)}
+.days .gap{height:100%;background:var(--off)}
 .days li>span{position:absolute;bottom:0;left:0;white-space:nowrap}
 .days li>.last{left:auto;right:0}
 .top{position:absolute;top:0;left:0;right:0;border-bottom:1px solid var(--grid)}

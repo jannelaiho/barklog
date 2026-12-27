@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import math
 import os
 import secrets
 import socket
@@ -11,6 +12,7 @@ import socketserver
 import sqlite3
 import sys
 import threading
+import time
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -62,7 +64,7 @@ class PageServer(ThreadingHTTPServer):
         # a web page that points its own name at this address.
         self.key = new_key()
         self._free = threading.BoundedSemaphore(self.MOST_AT_ONCE)
-        self._said_full = False
+        self._said_full = -math.inf
         try:
             super().__init__((address, port), Handler)
         except OSError as e:
@@ -79,10 +81,15 @@ class PageServer(ThreadingHTTPServer):
 
     def process_request(self, request, client_address) -> None:
         if self._free.acquire(blocking=False):
-            super().process_request(request, client_address)
+            try:
+                super().process_request(request, client_address)
+            except BaseException:  # no thread was started, so nothing else gives the place back
+                self._free.release()
+                raise
             return
-        if not self._said_full:  # once, or a flood of connections would flood the terminal too
-            self._said_full = True
+        # At most once a minute, or a flood of connections would flood the terminal too.
+        if time.monotonic() - self._said_full >= 60:
+            self._said_full = time.monotonic()
             log.warning("too many connections at once, turning some away")
         self.shutdown_request(request)
 

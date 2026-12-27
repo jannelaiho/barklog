@@ -13,7 +13,16 @@ from barklog import cli, web
 from barklog.config import Config
 from barklog.digest import day_bounds
 from barklog.events import Bout
-from barklog.page import DAYS, HourTotal, day_rows, day_totals, hour_totals, level, no_barks, page
+from barklog.page import (
+    DAYS,
+    HourTotal,
+    day_rows,
+    day_totals,
+    heard_strip,
+    hour_totals,
+    level,
+    page,
+)
 from barklog.store import Store
 from barklog.web import LOCAL, PageServer, WebError, chosen_day, lan_address
 
@@ -153,11 +162,15 @@ def test_page_tells_quiet_barking_and_not_listening_apart(store):
     assert "<td>09:12</td><td>4 min 10 s</td><td>Barking, 12 bursts</td>" in html
     assert "<td>12:00</td><td>12 h 0 min</td><td>Not listening</td>" in html
     # The day: 1 bout, 20 hours without listening. Below: 1 day and 1 hour with barking, 3 hours
-    # quiet, and the other 27 days and 164 hours without listening.
+    # quiet, 164 hours and 27 days without listening, and the strip of the one day partly grey.
     assert count(html, "bark") == 1 + 1 + 1
-    assert count(html, "gap") == 20 + 27 + 164
-    assert count(html, "heard") == 24 + 0 + 3
-    assert "Sat 26 Dec: Barked once, 4 min 10 s in all, listened for 4 h 0 min" in html
+    assert count(html, "gap") == 20 + 28 + 164
+    assert count(html, "heard") == 24 + 1 + 3
+    assert (
+        "Sat 26 Dec: Barked once, 4 min 10 s in all, listened for 4 h 0 min, "
+        "not listening for 20 h 0 min" in html
+    )
+    assert '<i class="gap" style="width:83.3%"></i><i class="heard"></i>' in html
     assert "Sat 09:00 to 10:00: barked 4 min 10 s in 1 h 0 min of listening" in html
 
 
@@ -168,11 +181,13 @@ def test_page_tells_quiet_barking_and_not_listening_apart(store):
         (86360, 40, '<i class="heard"></i>'),  # a restart
         (28800, 57600, '<i class="gap" style="width:66.7%"></i><i class="heard"></i>'),
         (40, 86360, '<i class="gap" style="width:100%"></i>'),
+        (0, 30, '<i class="gap" style="width:100%"></i>'),  # just after midnight
+        (30, 0, '<i class="heard"></i>'),
         (0, 86400, '<i class="gap" style="width:100%"></i>'),
     ],
 )
-def test_a_little_listening_is_not_a_quiet_day(listened, missed, mark):
-    assert no_barks(listened, missed) == mark
+def test_a_little_listening_does_not_pass_for_a_whole_day(listened, missed, mark):
+    assert heard_strip(listened, missed) == mark
 
 
 def test_an_hour_of_the_week_needs_half_an_hour_of_listening(store):
@@ -244,6 +259,25 @@ def test_a_browser_that_hangs_up_is_no_error(server, caplog, capfd):
             server.handle_error(None, ("192.168.1.7", 1))
     assert caplog.text.count("could not answer") == 1 and "real fault" in caplog.text
     assert "192.168.1.7" not in caplog.text + "".join(capfd.readouterr())
+
+
+def test_a_silent_connection_does_not_stay(server, monkeypatch):
+    assert web.Handler.timeout == 10
+    monkeypatch.setattr(web.Handler, "timeout", 0.05)
+    with socket.create_connection(server.server_address, timeout=5) as silent:
+        assert silent.recv(1) == b""
+
+
+def test_a_failed_start_gives_the_place_back(server, monkeypatch, caplog):
+    def fail(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(threading.Thread, "start", fail)
+        for _ in range(server.MOST_AT_ONCE + 1):
+            with socket.create_connection(server.server_address, timeout=5) as connection:
+                assert connection.recv(1) == b""
+    assert get(server, f"/{server.key}/")[0].status == 200
 
 
 def test_too_many_connections_are_turned_away(server, caplog):
