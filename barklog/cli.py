@@ -29,6 +29,11 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="listen to the microphone and log barks")
     run.add_argument("--calibrate", action="store_true", help="also log every faint candidate")
     run.add_argument("--save-clips", action="store_true", help="save audio of each bout")
+    run.add_argument(
+        "--wait-for-clock",
+        action="store_true",
+        help="listen only once the clock is set (the service does this)",
+    )
     commands.add_parser("today", help="today's barking")
     commands.add_parser("week", help="the last 7 days")
     analyze = commands.add_parser("analyze", help="check a recording, without logging it")
@@ -57,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def cmd_run(args, config: Config) -> None:
+    from .clock import wait_until_set
     from .daemon import listen
     from .notify import Notifier
 
@@ -70,19 +76,24 @@ def cmd_run(args, config: Config) -> None:
     classify = Classifier()
     store = Store(config.database)
     store.lock()
-    notifier = Notifier(config)
 
     # systemd stops with SIGTERM: leave through the same clean path as Ctrl+C.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    log.info("listening, threshold %.2f, log in %s", config.detection.threshold, config.database)
-    if config.storage.save_clips:
-        log.warning("saving audio clips to %s", config.clips_dir)
+    notifier = None
     try:
+        if args.wait_for_clock:
+            wait_until_set()
+        notifier = Notifier(config)  # not before: it tells Home Assistant that barklog is online
+        threshold = config.detection.threshold
+        log.info("listening, threshold %.2f, log in %s", threshold, config.database)
+        if config.storage.save_clips:
+            log.warning("saving audio clips to %s", config.clips_dir)
         listen(microphone(config.audio.device), classify, config, store, notifier, args.calibrate)
     except KeyboardInterrupt:
         log.info("stopped")
     finally:
-        notifier.close()
+        if notifier:
+            notifier.close()
         store.close()
 
 

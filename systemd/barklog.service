@@ -2,15 +2,16 @@
 [Unit]
 Description=Bark logger
 Documentation=https://github.com/jannelaiho/barklog
-Wants=time-sync.target
-After=time-sync.target sound.target network.target
+After=sound.target network.target
 # Keep trying for as long as the microphone is unplugged.
 StartLimitIntervalSec=0
 
 [Service]
 User=@USER@
 SupplementaryGroups=audio
-ExecStart=@HOME@/.local/share/barklog/venv/bin/barklog run
+# Not After=time-sync.target: that waits only if systemd-time-wait-sync is enabled, which it
+# is not by default, and then nothing would say why barklog is not running.
+ExecStart=@HOME@/.local/share/barklog/venv/bin/barklog run --wait-for-clock
 Restart=always
 RestartSec=10
 NoNewPrivileges=true

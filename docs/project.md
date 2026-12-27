@@ -55,3 +55,7 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   without its steady noise, and other animals are left out. It finds more barks in noise with fewer
   false alarms, for up to twice the computing. The numbers and what else was tried are in
   [tuning](tuning.md).
+- 2026-12-27: after a power cut the service waits for the right time and does not listen until then.
+  Listening at once and correcting the times later would lose no barks, but it means changing saved
+  data, and a home without network at boot is rare. barklog waits itself, because systemd's own wait
+  is off by default, holds up other programs too and would not say in the log what is wrong.

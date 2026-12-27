@@ -47,8 +47,9 @@ On a Mac, allow the terminal to use the microphone when asked, and use
 
 - Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS (Bookworm or later)
 - a USB microphone that records at 16, 32 or 48 kHz (most do)
-- a network connection at boot: a Pi has no clock of its own, except a Pi 5 with a battery,
-  and logs wrong times until it has fetched the time
+- a network connection at boot: a Pi forgets the time without power, except a Pi 5 with a clock
+  battery. After a power cut the service listens only once it has fetched the time, so that no bark
+  gets a wrong one. Until then `journalctl -u barklog` says that it is waiting
 
 ```
 git clone https://github.com/jannelaiho/barklog && cd barklog
