@@ -83,9 +83,9 @@ none.
 
 - The kind of speech matters a lot. At 0.4, 32 of the 33 false alarms came from 40.0 hours of US
   government recordings, and 1 from 20.4 hours of audiobooks.
-- Nobody has listened to the false alarms. In spectrograms, the nine that scored highest in speech
-  look like short words between pauses, not like dogs. The music ones were not checked, so a real
-  dog may be among them.
+- Nobody has listened to the false alarms. Spectrograms of nine of the thirteen that scored
+  highest in speech look like short words between pauses, not like dogs. The rest were not checked,
+  so a real dog may be among them.
 - What `min_windows = 2` costs in missed barks has not been measured, so the default is still 1.
 - The set has no TV sound. Speech and music stand in for it, without the dogs, effects and
-  laughter that TV also has. Sound from a TV across the room is also quieter than these recordings.
+  laughter that TV also has.

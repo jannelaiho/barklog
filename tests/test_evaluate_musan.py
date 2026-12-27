@@ -29,8 +29,16 @@ def test_two_windows_leave_out_a_single_one():
     assert len(musan.bouts(r, 0.4, min_windows=2)) == 1
 
 
-def test_a_threshold_below_the_release_level_works():
-    assert len(musan.bouts(recording([0, 0.15, 0]), 0.1)) == 1
+def test_a_threshold_below_the_release_level_keeps_a_sound_together():
+    (bout,) = musan.bouts(recording([0, 0.15, 0.15, 0.15, 0]), 0.1)
+    assert bout.bursts == 1
+
+
+def test_describes_a_bout_by_its_highest_window():
+    r = recording([0, 0.15, 0.15, 0.7, 0.15, 0])
+    r.rows[3] = (*r.rows[3][:3], "Animal")
+    (bout,) = musan.bouts(r, 0.1)
+    assert musan.peak_window(r, bout) == (3 * HOP, 5 * HOP, 0.7, "Animal")
 
 
 def test_rate_is_over_all_recordings_also_the_quiet_ones():

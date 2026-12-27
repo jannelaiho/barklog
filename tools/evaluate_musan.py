@@ -10,7 +10,6 @@ user sees. Every file is played on its own, so a bout never runs on into the nex
 """
 
 import sys
-from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cache
@@ -94,12 +93,14 @@ def report(kind: str, recordings: list[Recording]) -> None:
 
     print("\nHighest scores, to check for real dogs:")
     for bout, recording in sorted(found[min(THRESHOLDS)], key=lambda hit: -hit[0].peak)[:WORST]:
-        labels = Counter(row[3] for row in recording.rows if bout.start <= row[0] < bout.end)
-        heard = ", ".join(label for label, _ in labels.most_common(3))
-        print(
-            f"  {bout.peak:.2f}  {recording.path.name}  at {bout.start:.0f} s, "
-            f"{bout.duration:.0f} s long, sounded most like: {heard}"
-        )
+        start, _, score, label = peak_window(recording, bout)
+        print(f"  {score:.2f}  {recording.path.name}  at {start:.0f} s, sounded most like: {label}")
+
+
+def peak_window(recording: Recording, bout: Bout) -> Row:
+    """The window that scored highest, since a long bout can be mostly something else."""
+    inside = [row for row in recording.rows if bout.start <= row[0] and row[1] <= bout.end]
+    return max(inside, key=lambda row: row[2])
 
 
 if __name__ == "__main__":
