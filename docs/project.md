@@ -69,3 +69,7 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   timestamps and barks after a damaged part got a time that was too early. barklog reads the few
   parts of it that it needs itself, so there is no new dependency. A WAV header is read by barklog
   too: Python's `wave` believes wrong lengths that a recorder leaves when it loses power.
+- 2026-12-27: the web page runs only while someone runs `barklog web`, is open to the same computer
+  alone unless started with `--lan`, and always needs the random key in its link. It is not part of
+  the service, because it shows when a home is empty. A page that is always on would need a lasting
+  password and encryption, and nobody has asked for one.

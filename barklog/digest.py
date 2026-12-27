@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 # The service restarts in seconds and saves its log twice a minute. Don't report that as a gap.
 SMALLEST_GAP = 60
+LONGEST_BOUT = 86400  # none lasts a whole day, so look this far back for one that is still going
 CHECK_SECONDS = 30
 LONGEST_WAIT = 1800
 
@@ -27,12 +28,7 @@ def digest(store: Store, day: date, now: datetime) -> dict:
     since, until = day_bounds(day)
     so_far = now.timestamp() < until
     until = min(until, now.timestamp())
-    # A bout over midnight counts on both days, each with its own part. None lasts a whole day.
-    bouts = [
-        replace(b, start=max(b.start, since), end=min(b.end, until))
-        for b in store.bouts(since - 86400, until)
-        if b.end > since
-    ]
+    bouts = bouts_within(store.bouts(since - LONGEST_BOUT, until), since, until)
     listened = store.listened(since, until)
     gap = until - since - listened
     longest = max(bouts, key=lambda b: b.duration, default=None)
@@ -47,6 +43,15 @@ def digest(store: Store, day: date, now: datetime) -> dict:
         "not_listened_s": round(gap),
         "text": f"{day:%a %d %b}: {sentence(bouts, listened, gap, so_far)}",
     }
+
+
+def bouts_within(bouts: list[Bout], since: float, until: float) -> list[Bout]:
+    """A bout over midnight counts on both days, each with its own part."""
+    return [
+        replace(b, start=max(b.start, since), end=min(b.end, until))
+        for b in bouts
+        if b.end > since and b.start < until
+    ]
 
 
 def sentence(bouts: list[Bout], listened: float, gap: float, so_far: bool) -> str:

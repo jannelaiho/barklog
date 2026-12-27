@@ -87,11 +87,25 @@ ExecStart=/home/you/.local/share/barklog/venv/bin/barklog run
 |---|---|
 | `barklog today`, `barklog week` | what happened |
 | `barklog digest` | yesterday in one sentence, `--day 2026-12-24` for another day, `--json` for other programs |
+| `barklog web` | the log as a web page, `--lan` to open it on your phone |
 | `barklog run` | listen (the service does this) |
 | `barklog analyze FILE` | check a recording without logging it, `--started 08:30` for clock times |
 | `barklog run --calibrate`, then `barklog calibration` | pick a threshold from your own data |
 | `barklog devices` | list microphones |
 | `barklog test-notify` | try out ntfy and the webhook |
+
+## Web page
+
+![The page: a day hour by hour, barks per day, and barks by weekday and hour](docs/web-page.png)
+
+(Made-up data.) `barklog web` prints a link to a page with three views: the day hour by hour, how many times your
+dog barked on each of the last 28 days, and at which hours it usually barks. Hours when barklog was
+not listening are grey, so they don't look like quiet ones.
+
+Only the same computer can open it. On a Pi without a screen, or to see it on your phone, run
+`barklog web --lan`. Then any device on your network can open the page, but only with the link,
+which has a random key in it. Think about who you give it to: the page shows when your home may be
+empty. It works until you press Ctrl+C, and the next time the key is a new one.
 
 ## Notifications
 

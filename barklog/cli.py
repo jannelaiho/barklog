@@ -42,6 +42,13 @@ def main(argv: list[str] | None = None) -> int:
     daily = commands.add_parser("digest", help="one sentence about yesterday, or another day")
     daily.add_argument("--day", type=calendar_day, metavar="YYYY-MM-DD", help="another day")
     daily.add_argument("--json", action="store_true", help="the same facts for other programs")
+    web = commands.add_parser("web", help="show the log as a web page, until you stop it")
+    web.add_argument(
+        "--lan",
+        action="store_true",
+        help="let other devices on your network open it, if they have the link",
+    )
+    web.add_argument("--port", type=port, default=8765, help="default 8765")
     analyze = commands.add_parser("analyze", help="check a recording, without logging it")
     analyze.add_argument("file", type=Path)
     analyze.add_argument(
@@ -140,6 +147,25 @@ def cmd_digest(args, config: Config) -> None:
     print(json.dumps(facts) if args.json else facts["text"])
 
 
+def cmd_web(args, config: Config) -> None:
+    from .web import LOCAL, PageServer, lan_address
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    address = lan_address() if args.lan else LOCAL
+    with PageServer(config.database, address, args.port, args.lan) as server:
+        print(f"Open this link: {server.link}")
+        if args.lan:
+            print("Anyone on this network who has the link can see when your dog barked, and so")
+            print("when you may be out. Nobody can once you stop this.")
+        else:
+            print("It works only on this computer. For your phone, use `barklog web --lan`.")
+        print("Stop with Ctrl+C.", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nStopped. The link no longer works.")
+
+
 def cmd_analyze(args, config: Config) -> None:
     download_model()
     classify = Classifier()
@@ -220,6 +246,7 @@ COMMANDS = {
     "today": cmd_today,
     "week": cmd_week,
     "digest": cmd_digest,
+    "web": cmd_web,
     "analyze": cmd_analyze,
     "calibration": cmd_calibration,
     "devices": cmd_devices,
@@ -277,6 +304,12 @@ def time_of_day(text: str) -> int:
     except ValueError:
         raise argparse.ArgumentTypeError(f"{text!r} is not a time like 08:30") from None
     return t.hour * 3600 + t.minute * 60
+
+
+def port(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and 1024 <= int(text) <= 65535):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number from 1024 to 65535")
+    return int(text)
 
 
 def calendar_day(text: str) -> date:

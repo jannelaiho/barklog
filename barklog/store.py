@@ -116,18 +116,23 @@ class Store:
     def touch_session(self, session_id: int, now: float) -> None:
         self.db.execute("UPDATE sessions SET end = ? WHERE id = ?", (now, session_id))
 
-    def listened(self, since: float, until: float) -> float:
-        """Seconds of listening within the range."""
+    def listening(self, since: float, until: float) -> list[tuple[float, float]]:
+        """When it was listening within the range, in order and without overlaps."""
         rows = self.db.execute(
             "SELECT start, end FROM sessions WHERE end > ? AND start < ? ORDER BY start",
             (since, until),
         )
-        total, covered = 0.0, since
+        spans, covered = [], since
         for start, end in rows:  # may overlap if the clock was set back
             start, end = max(start, covered), min(end, until)
-            total += max(0.0, end - start)
-            covered = max(covered, end)
-        return total
+            if end > start:
+                spans.append((start, end))
+                covered = end
+        return spans
+
+    def listened(self, since: float, until: float) -> float:
+        """Seconds of listening within the range."""
+        return sum(end - start for start, end in self.listening(since, until))
 
     def claim_digest(self, day: str, target: str) -> bool:
         """Mark a digest as sent. False if it already was."""
