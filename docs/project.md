@@ -62,3 +62,7 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
 - 2026-12-27: the daily digest covers yesterday, so it is about a whole day. It is marked as sent
   before sending and tried again only if it certainly did not arrive. In a rare unclear case, such as
   no answer from the server, one gets lost instead of arriving twice.
+- 2026-12-27: `barklog analyze` takes the audio from ffmpeg as Matroska, because raw samples carry no
+  timestamps and barks after a damaged part got a time that was too early. barklog reads the few
+  parts of it that it needs itself, so there is no new dependency. A WAV header is read by barklog
+  too: Python's `wave` believes wrong lengths that a recorder leaves when it loses power.
