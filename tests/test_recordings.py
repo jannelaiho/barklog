@@ -1,21 +1,61 @@
-"""Recordings of any length. No sound model and no real ffmpeg needed."""
+"""Recordings of any length. No sound model needed. Tests with the real ffmpeg say so."""
 
 import io
+import shutil
 import struct
 import subprocess
 import sys
 import threading
 import tracemalloc
 import wave
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from barklog import cli
-from barklog.capture import BLOCK, CaptureError, audio_file, write_wav
+from barklog.capture import BLOCK, CaptureError, _Messages, _Timeline, audio_file, write_wav
 from barklog.classify import HOP, SAMPLE_RATE, WINDOW, Result
 
 HOUR = 3600 * SAMPLE_RATE
+
+# The stand-in for ffmpeg writes Matroska like the real one, with this at the top of its code.
+STAND_IN = """
+import sys
+
+now = 0  # in samples
+last = 0  # in milliseconds
+
+def element(name, content, size=None):
+    size = (1 << 56 | len(content)).to_bytes(8, "big") if size is None else size
+    sys.stdout.buffer.write(bytes.fromhex(name) + size + content)
+
+def audio(data):
+    global now, last
+    for i in range(0, len(data), 40_000):
+        if now == 0:
+            element("1A45DFA3", b"header")
+            element("18538067", b"", b"\\x01" + b"\\xff" * 7)  # a segment of unknown length
+            element("1654AE6B", b"track")
+        packet = data[i : i + 40_000]
+        last = ms = max(last, now // 16)  # like the real one, never back in time
+        element("1F43B675", b"", b"\\xff")  # a cluster of unknown length
+        element("E7", max(0, ms - 7).to_bytes(5, "big"))
+        element("A3", b"\\x81" + min(7, ms).to_bytes(2, "big") + b"\\x80" + packet)
+        now += len(packet) // 4
+
+def skip(seconds):
+    global now
+    now += int(seconds * 16_000)
+
+def say(*lines):
+    for line in lines:
+        print(line, file=sys.stderr, flush=True)
+
+def lasts(seconds, start=0):
+    say(f"[info]   Duration: 00:{seconds // 60:02}:{seconds % 60:02}.00, start: {start}.000000")
+
+"""
 
 
 @pytest.fixture
@@ -37,7 +77,7 @@ def ffmpeg(monkeypatch, tmp_path):
         folder = tmp_path / "bin"
         folder.mkdir()
         script = folder / "ffmpeg"
-        script.write_text(f"#!{sys.executable}\nimport sys\n{code}\n")
+        script.write_text(f"#!{sys.executable}\n{STAND_IN}{code}\n")
         script.chmod(0o755)
         monkeypatch.setenv("PATH", str(folder))
         if sys.platform == "win32":  # can't run a script by its name
@@ -86,7 +126,7 @@ def expected_windows(samples):
 def test_no_sample_is_lost_or_moved_between_blocks(tmp_path, ffmpeg, length):
     samples = noise(length)
     (tmp_path / "raw").write_bytes(samples.tobytes())
-    recording = ffmpeg(f"sys.stdout.buffer.write(open({str(tmp_path / 'raw')!r}, 'rb').read())")
+    recording = ffmpeg(f"audio(open({str(tmp_path / 'raw')!r}, 'rb').read())")
     write_wav(tmp_path / "a.wav", samples)
 
     for path, tolerance in ((recording, 0), (tmp_path / "a.wav", 1e-4)):
@@ -167,7 +207,7 @@ def test_a_recording_cut_short_is_not_called_quiet(
 def test_a_cut_wav_that_ffmpeg_reads_in_silence_is_noticed(
     tmp_path, ffmpeg, capsys, caplog, loud_is_a_bark, tag, channels, width
 ):
-    ffmpeg("sys.stdout.buffer.write(bytes(4 * 160_000))")
+    ffmpeg("audio(bytes(4 * 160_000))")
     frame = channels * width
     size = 125 * 48_000 * frame
     fmt = struct.pack("<HHIIHH", tag, channels, 48_000, 48_000 * frame, frame, 8 * width)
@@ -186,9 +226,7 @@ def test_a_cut_wav_that_ffmpeg_reads_in_silence_is_noticed(
 
 
 def test_a_damaged_phone_recording_is_not_called_quiet(ffmpeg, capsys, loud_is_a_bark):
-    recording = ffmpeg(
-        "print('bad frame', file=sys.stderr); sys.stdout.buffer.write(bytes(4 * 160_000))"
-    )
+    recording = ffmpeg("say('[aac @ 0x1] [error] bad frame'); audio(bytes(4 * 160_000))")
     assert cli.main(["analyze", str(recording)]) == 0
     sentence = capsys.readouterr().out.splitlines()[0]
     assert sentence == "Quiet in what could be read, but part of the recording is lost."
@@ -228,7 +266,7 @@ def test_started_refuses_what_is_not_a_time(text, capsys):
 
 
 def test_ffmpeg_output_is_not_held_in_memory(ffmpeg):
-    recording = ffmpeg("for _ in range(60): sys.stdout.buffer.write(bytes(4 * 160_000))")
+    recording = ffmpeg("for _ in range(60): audio(bytes(4 * 160_000))")
     tracemalloc.start()
     try:
         assert sum(1 for _ in audio_file(recording)) == 60 * BLOCK // HOP
@@ -239,21 +277,21 @@ def test_ffmpeg_output_is_not_held_in_memory(ffmpeg):
 
 
 def test_ffmpeg_failing_halfway_is_an_error(ffmpeg, capsys, loud_is_a_bark):
-    recording = ffmpeg("sys.stdout.buffer.write(bytes(4 * 400_000)); sys.exit('disk on fire')")
+    recording = ffmpeg("audio(bytes(4 * 400_000)); sys.exit('disk on fire')")
     assert cli.main(["analyze", str(recording)]) == 1
     out, err = capsys.readouterr()
     assert out == "" and "cannot read" in err and "disk on fire" in err
 
 
 def test_many_ffmpeg_complaints_neither_hang_nor_stay_silent(ffmpeg, caplog):
-    code = "for _ in range(50_000): print('bad frame', file=sys.stderr)\n"
-    recording = ffmpeg(code + "sys.stdout.buffer.write(bytes(4 * 160_000))")
+    code = "for _ in range(50_000): say('[aac @ 0x1] [error] bad frame')\n"
+    recording = ffmpeg(code + "audio(bytes(4 * 160_000))")
     assert len(list(audio_file(recording))) > 1
-    assert "too early" in caplog.text and caplog.text.count("bad frame") == 5
+    assert "wrong time" in caplog.text and caplog.text.count("bad frame") == 5
 
 
 def test_stopping_early_ends_ffmpeg(ffmpeg):
-    recording = ffmpeg("while True: sys.stdout.buffer.write(bytes(65_536))")
+    recording = ffmpeg("while True: audio(bytes(65_536))")
     threads = threading.active_count()
     windows = audio_file(recording)
     next(windows)
@@ -285,13 +323,7 @@ def wav_that_says_it_is_empty(path, rest):
 
 # Silence looks like a row of empty chunks without a name.
 @pytest.mark.parametrize("volume", [1, 0])
-def test_wav_with_length_0_in_the_header_is_read_in_full(tmp_path, ffmpeg, caplog, volume):
-    # The stand-in reads like the real ffmpeg here: all that follows the 44 bytes of header.
-    ffmpeg(
-        "import array\n"
-        "pcm = array.array('h', open(sys.argv[sys.argv.index('-i') + 1], 'rb').read()[44:])\n"
-        "array.array('f', (s / 32768 for s in pcm)).tofile(sys.stdout.buffer)"
-    )
+def test_wav_with_length_0_in_the_header_is_read_in_full(tmp_path, caplog, volume):
     write_wav(tmp_path / "right.wav", volume * noise(WINDOW + 3 * HOP))
     pcm = (tmp_path / "right.wav").read_bytes()[44:]
     path = wav_that_says_it_is_empty(tmp_path / "lost_power.wav", pcm)
@@ -299,7 +331,7 @@ def test_wav_with_length_0_in_the_header_is_read_in_full(tmp_path, ffmpeg, caplo
     samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
     windows = [w.samples for w in audio_file(path)]
     np.testing.assert_array_equal(windows, expected_windows(samples))
-    assert "says it is empty but is not" in caplog.text
+    assert "holds more than it says" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -330,14 +362,330 @@ def test_wav_of_unknown_length_is_not_called_cut_short(tmp_path, caplog, size):
 
 def test_wav_that_stops_being_readable_is_an_error(tmp_path, monkeypatch, capsys, loud_is_a_bark):
     path = recording_with_barks(tmp_path / "card.wav", 3 * BLOCK)
-    read = wave.Wave_read.readframes
 
-    def card_pulled_out(self, n):
-        if self.tell():
-            raise OSError(5, "Input/output error")
-        return read(self, n)
+    class CardPulledOut(io.BufferedReader):
+        def read(self, size=-1):
+            if self.tell() > BLOCK:
+                raise OSError(5, "Input/output error")
+            return super().read(size)
 
-    monkeypatch.setattr(wave.Wave_read, "readframes", card_pulled_out)
+    monkeypatch.setattr(Path, "open", lambda self, mode: CardPulledOut(io.FileIO(self)))
     assert cli.main(["analyze", str(path)]) == 1
     out, err = capsys.readouterr()
     assert out == "" and "Input/output error" in err
+
+
+def changed(path, *changes):
+    """A copy of a WAV with other numbers at the given places in its header."""
+    data = bytearray(path.read_bytes())
+    for at, number in changes:
+        data[at : at + 4] = number.to_bytes(4, "little")
+    copy = path.with_name("changed.wav")
+    copy.write_bytes(data)
+    return copy
+
+
+FILE_LENGTH, BYTE_RATE, AUDIO_LENGTH = 4, 28, 40
+
+
+@pytest.mark.parametrize("audio_length", [None, 0xFFFFFFFF, 0])
+@pytest.mark.parametrize("file_length", [36, 0])
+def test_wav_with_a_wrong_file_length_is_read_in_full(tmp_path, caplog, file_length, audio_length):
+    path = tmp_path / "right.wav"
+    write_wav(path, noise(WINDOW + 3 * HOP))
+    right = [w.samples for w in audio_file(path)]
+    changes = [(FILE_LENGTH, file_length)]
+    if audio_length is not None:
+        changes.append((AUDIO_LENGTH, audio_length))
+    windows = [w.samples for w in audio_file(changed(path, *changes))]
+    np.testing.assert_array_equal(windows, right)
+    assert ("holds more than it says" in caplog.text) == (audio_length == 0)
+
+
+def test_wav_without_audio_and_without_lengths_says_so(tmp_path):
+    path = wav_that_says_it_is_empty(tmp_path / "empty.wav", b"LIST\x04\0\0\0INFO")
+    with pytest.raises(CaptureError, match="holds no audio"):
+        next(audio_file(changed(path, (FILE_LENGTH, 0))))
+
+
+def test_wav_with_more_audio_than_it_says_is_read_in_full(tmp_path, caplog):
+    path = tmp_path / "right.wav"
+    write_wav(path, noise(5 * SAMPLE_RATE))
+    right = [w.samples for w in audio_file(path)]
+    assert not caplog.text
+    windows = [w.samples for w in audio_file(changed(path, (AUDIO_LENGTH, 2 * SAMPLE_RATE)))]
+    np.testing.assert_array_equal(windows, right)
+    assert "holds more than it says" in caplog.text
+
+
+def test_what_follows_the_audio_in_a_wav_is_not_taken_for_sound(tmp_path, caplog):
+    path = tmp_path / "right.wav"
+    write_wav(path, noise(WINDOW))
+    data = path.read_bytes()
+    for rest in (b"LIST" + struct.pack("<I", 90_000) + bytes(90_000), b"TAG" + bytes(125)):
+        path.write_bytes(data + rest)
+        assert len(list(audio_file(path))) == 1
+    assert not caplog.text
+
+
+@pytest.mark.parametrize(
+    ("changes", "lost"),
+    [
+        ([(AUDIO_LENGTH, 10 * SAMPLE_RATE + 44)], False),
+        ([(AUDIO_LENGTH, 20 * SAMPLE_RATE)], True),
+        ([(AUDIO_LENGTH, 20 * SAMPLE_RATE), (BYTE_RATE, 0)], True),
+    ],
+)
+def test_only_a_wav_that_lacks_audio_is_called_cut_short(tmp_path, caplog, changes, lost):
+    path = tmp_path / "right.wav"
+    write_wav(path, noise(5 * SAMPLE_RATE))
+    losses = []
+    list(audio_file(changed(path, *changes), on_loss=lambda: losses.append(1)))
+    assert bool(losses) == lost == ("cut short: 5 s" in caplog.text)
+
+
+def test_cut_wav_for_more_than_4_gb_is_noticed(tmp_path, caplog):
+    path = tmp_path / "right.wav"
+    write_wav(path, noise(5 * SAMPLE_RATE))
+    data = path.read_bytes()
+    for seconds in (5, 200_000):
+        size = seconds * 2 * SAMPLE_RATE
+        ds64 = b"ds64" + struct.pack("<IQQQI", 28, size + 72, size, size // 2, 0)
+        long = b"RF64\xff\xff\xff\xffWAVE" + ds64 + data[12:40] + b"\xff\xff\xff\xff" + data[44:]
+        path.write_bytes(long)
+        losses = []
+        list(audio_file(path, on_loss=lambda losses=losses: losses.append(1)))
+        assert bool(losses) == (seconds > 5)
+    assert "cut short: 199995 s" in caplog.text
+
+
+def test_wav_with_the_long_form_of_the_header_needs_no_ffmpeg(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    path = tmp_path / "right.wav"
+    write_wav(path, noise(WINDOW))
+    data = path.read_bytes()
+    guid = bytes.fromhex("0100000000001000800000aa00389b71")
+    fmt = struct.pack("<IH", 40, 0xFFFE) + data[22:36] + struct.pack("<HHI", 22, 16, 4) + guid
+    path.write_bytes(data[:16] + fmt + data[36:])
+    assert len(list(audio_file(path))) == 1
+
+
+def test_wav_for_ffmpeg_that_was_not_finished_is_read_to_its_end(tmp_path, ffmpeg, caplog):
+    ffmpeg(
+        "ignore = sys.argv[sys.argv.index('-ignore_length') + 1]\n"
+        "audio(bytes(4 * 16_000 * (5 if ignore == '1' else 2)))"
+    )
+    path = tmp_path / "stereo.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setparams((2, 2, 48_000, 0, "NONE", ""))
+        w.writeframes(noise(5 * 48_000).tobytes())
+    assert list(audio_file(path))[-1].end < 6 and "holds more" not in caplog.text
+    windows = list(audio_file(changed(path, (AUDIO_LENGTH, 2 * 192_000))))
+    assert windows[-1].end > 5 and "holds more than it says" in caplog.text
+
+
+def bark_after(silence):
+    return (
+        f"import array\nbark = array.array('f', [0.9] * 8_000).tobytes()\n{silence}\naudio(bark)\n"
+    )
+
+
+@pytest.mark.parametrize("damage", ["", "say('[aac @ 0x1] [error] bad frame')"])
+def test_a_bark_after_a_gap_has_the_right_time(ffmpeg, capsys, caplog, loud_is_a_bark, damage):
+    code = bark_after("lasts(650); audio(bytes(4 * 16_000 * 60)); skip(540)")
+    recording = ffmpeg(f"{code}audio(bytes(4 * 16_000 * 49)); {damage}")
+    assert cli.main(["analyze", str(recording), "--started", "08:30"]) == 0
+    out = capsys.readouterr().out
+    assert " at 08:40, but part of the recording is lost." in out and "1 bout in 10 min," in out
+    assert "about 540 s of it" in caplog.text and "wrong time" not in caplog.text
+
+
+def test_no_window_spans_a_gap(ffmpeg):
+    code = "import array\nloud = array.array('f', [1] * 20_000).tobytes()\n"
+    recording = ffmpeg(code + "audio(bytes(4 * 20_000)); skip(100); audio(loud)")
+    windows = list(audio_file(recording))
+    assert not any(w.samples.any() for w in windows if w.start < 100)
+    after = [w for w in windows if w.start >= 100]
+    assert after[0].start == pytest.approx(101.25, abs=0.001) and after[0].samples.all()
+
+
+def test_a_damaged_timestamp_past_the_end_is_not_believed(ffmpeg, caplog):
+    code = "lasts(31); audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 330_000))"
+    assert list(audio_file(ffmpeg(code)))[-1].end < 32
+    assert "timestamps" in caplog.text and "is lost" not in caplog.text
+
+
+@pytest.mark.parametrize("cluster", [5, 20])
+def test_one_damaged_timestamp_does_not_move_the_rest(
+    ffmpeg, capsys, caplog, loud_is_a_bark, cluster
+):
+    code = bark_after(
+        f"lasts(600); audio(bytes(4 * 960_000)); skip(300); audio(bytes(4 * {cluster} * 16_000))\n"
+        f"skip(-300); audio(bytes(4 * {61 - cluster} * 16_000))"
+    )
+    recording = ffmpeg(code + "audio(bytes(4 * (478 * 16_000 + 8_000)))")
+    assert cli.main(["analyze", str(recording), "--started", "08:30"]) == 0
+    out = capsys.readouterr().out
+    assert (
+        out.startswith("Barked once,") and " at 08:32, quiet" in out and "1 bout in 10 min," in out
+    )
+    assert "timestamps" in caplog.text and "is lost" not in caplog.text
+
+
+@pytest.mark.parametrize("delay", [0.1, 1.5])
+def test_packets_that_were_only_late_are_no_loss(ffmpeg, capsys, caplog, loud_is_a_bark, delay):
+    code = bark_after(
+        f"lasts(181)\nfor _ in range(6): audio(bytes(4 * 20 * 16_000)); skip({delay}); "
+        f"audio(bytes(40_000)); skip(-{delay}); audio(bytes(4 * 9 * 16_000))"
+    )
+    recording = ffmpeg(code + "audio(bytes(4 * 2 * 16_000)); skip(1.5); audio(bytes(400))")
+    assert cli.main(["analyze", str(recording)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Barked once,") and " at 2:56 into" in out and "quiet otherwise" in out
+    assert "is lost" not in caplog.text
+
+
+def test_a_gap_in_the_second_of_two_joined_files_is_noticed(ffmpeg, caplog):
+    audio = "audio(bytes(4 * 20 * 16_000))"
+    losses = []
+    recording = ffmpeg(f"lasts(20); {audio}; {audio}; skip(12); {audio}")
+    windows = list(audio_file(recording, on_loss=lambda: losses.append(1)))
+    assert losses and windows[-1].end > 71 and "wrong time" in caplog.text
+
+
+@pytest.mark.parametrize(("sound", "gap"), [(38_400, 0.6), (12_800, 0.085), (1_280, 0.02)])
+def test_many_short_gaps_add_up(ffmpeg, sound, gap):
+    losses = []
+    times = int(33 / (sound / 16_000 + gap))
+    recording = ffmpeg(
+        f"lasts(33)\nfor _ in range({times}): audio(bytes(4 * {sound})); skip({gap})"
+    )
+    list(audio_file(recording, on_loss=lambda: losses.append(1)))
+    assert losses
+
+
+def test_slow_drift_is_no_loss(ffmpeg, caplog):
+    code = "lasts(601)\nfor _ in range(300): audio(bytes(4 * 32_000)); skip(0.004)"
+    windows = list(audio_file(ffmpeg(code)))
+    assert windows[-1].end > 600.5 and not caplog.text
+
+
+def test_a_video_with_less_sound_than_picture_has_lost_nothing(ffmpeg, caplog):
+    video = "say('[info]   Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 1920x1080')\n"
+    losses = []
+    code = f"lasts(23); {video}skip(3); audio(bytes(4 * 160_000))"
+    windows = list(audio_file(ffmpeg(code), on_loss=lambda: losses.append(1)))
+    assert windows[0].start == 3 and not losses
+    assert "not clear how long" in caplog.text
+
+
+def test_a_cover_picture_does_not_hide_a_loss(ffmpeg):
+    cover = "say('[info]   Stream #0:1: Video: mjpeg, 300x300, 90k tbr (attached pic)')"
+    losses = []
+    recording = ffmpeg(f"lasts(23); {cover}; audio(bytes(4 * 160_000))")
+    list(audio_file(recording, on_loss=lambda: losses.append(1)))
+    assert losses
+
+
+def test_errors_in_a_wav_for_ffmpeg_leave_the_times_in_doubt(tmp_path, ffmpeg, caplog):
+    ffmpeg("lasts(10); audio(bytes(4 * 160_000)); say('[mp3 @ 0x1] [error] bad frame')")
+    path = tmp_path / "stereo.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setparams((2, 2, 48_000, 0, "NONE", ""))
+        w.writeframes(bytes(10 * 192_000))
+    list(audio_file(path))
+    assert "wrong time" in caplog.text
+
+
+def test_a_damaged_timestamp_is_not_believed_when_the_length_arrives_late():
+    messages = _Messages()
+    line = b"[info]   Duration: 00:00:30.00, start: 0.000000\n"
+    late = threading.Timer(0.3, messages.read, [[line]])
+    late.start()
+    second = bytes(4 * SAMPLE_RATE)
+    timeline = _Timeline(messages)
+    list(timeline.blocks((i + (90_000 if i > 10 else 0), second) for i in range(30)))
+    late.join()
+    assert timeline.end == 30 * SAMPLE_RATE and timeline.contradicts
+
+
+def test_a_file_shorter_than_it_says_is_not_called_quiet(ffmpeg, capsys, loud_is_a_bark):
+    recording = ffmpeg("lasts(120); audio(bytes(4 * 160_000))")
+    assert cli.main(["analyze", str(recording)]) == 0
+    sentence = capsys.readouterr().out.splitlines()[0]
+    assert sentence == "Quiet in what could be read, but part of the recording is lost."
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "say('[mp3 @ 0x1] [warning] Estimating duration from bitrate, this may be inaccurate'); "
+        "lasts(120)",
+        "say('[info]   Duration: N/A, bitrate: N/A')",
+        "lasts(120, start=110)",
+    ],
+)
+def test_a_length_that_is_no_promise_only_gives_a_hint(
+    ffmpeg, capsys, caplog, loud_is_a_bark, header
+):
+    assert cli.main(["analyze", str(ffmpeg(f"{header}; audio(bytes(4 * 160_000))"))]) == 0
+    assert capsys.readouterr().out.startswith("Quiet for the whole recording.")
+    assert "not clear how long" in caplog.text
+
+
+@pytest.mark.parametrize("mark", [0, 4])
+def test_ogg_without_its_end_gives_a_hint(ffmpeg, caplog, mark):
+    recording = ffmpeg("lasts(10); audio(bytes(4 * 160_000))")
+    page = b"OggS\0%c" + bytes(300)
+    recording.write_bytes(page % 2 + 300 * (page % 0) + page % mark)
+    list(audio_file(recording))
+    assert ("not clear how long" in caplog.text) == (mark == 0)
+
+
+def test_a_title_can_not_pass_for_damage_or_a_length(ffmpeg, caplog):
+    title = (
+        "say('[info]     title           : one', '                    : [error] two', "
+        "'                    :   Duration: 09:00:00.00', '[info]     x :   Duration: 08:00:00.00')"
+    )
+    list(audio_file(ffmpeg(f"{title}; lasts(10); audio(bytes(4 * 160_000))")))
+    assert not caplog.text
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs the real ffmpeg")
+@pytest.mark.parametrize("name", ["m4a", "flac"])
+def test_damage_with_the_real_ffmpeg(tmp_path, caplog, name):
+    write_wav(tmp_path / "a.wav", 0.5 * noise(120 * SAMPLE_RATE))
+    path = tmp_path / f"a.{name}"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", tmp_path / "a.wav", path], check=True)
+    assert list(audio_file(path))[-1].end == pytest.approx(120, abs=1)
+    assert not caplog.text
+    data = bytearray(path.read_bytes())
+    a, b = len(data) * 4 // 10, len(data) * 6 // 10
+    data[a:b] = bytes(b - a)
+    path.write_bytes(data)
+    starts = [w.start for w in audio_file(path)]
+    assert starts[-1] == pytest.approx(119, abs=1.5)
+    assert max(np.diff(starts)) == pytest.approx(24, abs=3)
+    assert "is lost, about 2" in caplog.text and "wrong time" not in caplog.text
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs the real ffmpeg")
+@pytest.mark.parametrize("name", ["flac", "au", "mp3", "ogg", "opus", "webm", "m4a"])
+def test_cut_files_with_the_real_ffmpeg(tmp_path, caplog, name):
+    write_wav(tmp_path / "a.wav", 0.5 * noise(30 * SAMPLE_RATE))
+    path = tmp_path / f"a.{name}"
+    options = ["-movflags", "+faststart"] if name == "m4a" else []
+    command = ["ffmpeg", "-v", "error", "-i", tmp_path / "a.wav", *options, path]
+    subprocess.run(command, check=True)
+    losses = []
+    list(audio_file(path, on_loss=lambda: losses.append(1)))
+    assert not losses and not caplog.text
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+    list(audio_file(path, on_loss=lambda: losses.append(1)))
+    assert losses or "not clear how long" in caplog.text
+
+
+def test_damage_next_to_a_wrong_timestamp_leaves_the_times_in_doubt(ffmpeg, caplog):
+    code = "lasts(20); audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 160_000))"
+    list(audio_file(ffmpeg(f"{code}; say('[aac @ 0x1] [error] bad frame')")))
+    assert "is lost" in caplog.text and "wrong time" in caplog.text
