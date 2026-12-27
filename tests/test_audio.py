@@ -106,7 +106,8 @@ def labelled(classify, named):
         # Rain sounds like these to the model, and nobody takes a frog for a dog.
         ({"Dog": 0.4, "Frog": 0.5, "Insect": 0.6, "Hiss": 0.7}, {"Dog": 0.4}, 0.4),
         ({"Dog": 0.4, "Croak": 0.5, "Cricket": 0.5, "Mosquito": 0.5}, {"Dog": 0.4}, 0.4),
-        ({"Dog": 0.4, "Fly, housefly": 0.5, "Buzz": 0.5, "Bee, wasp, etc.": 0.5}, {"Dog": 0.4}, 0.4),
+        ({"Dog": 0.4, "Fly, housefly": 0.5, "Buzz": 0.5}, {"Dog": 0.4}, 0.4),
+        ({"Dog": 0.4, "Bee, wasp, etc.": 0.5}, {"Dog": 0.4}, 0.4),
         ({"Dog": 0.4, "Rodents, rats, mice": 0.5, "Mouse": 0.5, "Patter": 0.5}, {"Dog": 0.4}, 0.4),
         ({"Dog": 0.4, "Snake": 0.5, "Rattle": 0.5, "Whale vocalization": 0.5}, {"Dog": 0.4}, 0.4),
         (
