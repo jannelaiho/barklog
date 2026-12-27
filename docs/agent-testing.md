@@ -18,8 +18,9 @@ themselves without it.
   of its own that names the lost coverage.
 - Trust the exit code, not a search for "FAIL". Never end your turn while tests run.
 
-After a change to detection or its defaults, also run `tools/evaluate_esc50.py` before and
-after, and put both results in the pull request.
+After a change to detection or its defaults, also run `tools/evaluate_esc50.py` and
+`tools/evaluate_musan.py` before and after, and put both results in the pull request. The second
+one needs a 10 GB download and then takes a few minutes.
 
 A cloud machine has no microphone and is not a Raspberry Pi. Long runs, sound pickup and heat
 can only be checked on the real device, so list them under "Not verified".

@@ -16,7 +16,8 @@ This file loads on every call. Keep it short and put details in the docs below.
 - `barklog/`: the app. `capture` → `classify` → `events` → `store` and `notify`, wired up in
   `daemon`. `cli` is the entry point, `config` holds every setting and its default.
 - `tests/`, with two short recordings in `tests/fixtures/`.
-- `tools/evaluate_esc50.py`: measures accuracy on a public set of labelled sounds.
+- `tools/`: measure accuracy on public sets, `evaluate_esc50.py` for dogs and other sounds,
+  `evaluate_musan.py` for false alarms per hour of speech and music.
 - `install.sh`, `systemd/`: the Raspberry Pi service.
 - `scripts/dev/`: setup, checks and pull request helpers. Not shipped to users.
 
