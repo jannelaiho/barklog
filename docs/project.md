@@ -5,8 +5,7 @@
 - **First version does:** listen with a microphone, recognise barking on the device, log each
   bout, show today and the week, and send a notification if asked to.
 - **Version 1.0 adds:** a daily digest, which is in place, and a month of real use.
-- **It leaves out on purpose:** video, recognising speech, accounts and cloud services. Telling dogs apart is an idea
-  for later.
+- **It leaves out on purpose:** video, recognising speech, accounts and cloud services.
 - **We know it works when:** a month of logs from a real home answers the question, and the share
   of false alarms is measured and published.
 - **Now most important:** 1. right results on recordings, 2. a real Raspberry Pi and USB
@@ -84,3 +83,9 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   a microphone plugged in later works without full privileges. The web page is a separate command
   that uses the computer's own network, because in the container's network nobody could open it. It ends after an hour,
   because Docker keeps it running when its terminal is closed.
+- 2026-12-27: barklog can learn to tell your own dog from others, off by default. It learns on the
+  user's own computer from two folders of recordings, because the cloud services for this would get home
+  audio. Other dogs are logged as "another dog" and not dropped, so that a wrong guess can be seen. No
+  message mentions them. `learn-dog` checks itself on recordings kept aside, and saves nothing if it gets
+  less than two thirds of either dog right. It was built before there were recordings from a real home,
+  on public ones. The numbers are in [tuning](tuning.md).

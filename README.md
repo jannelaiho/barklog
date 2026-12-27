@@ -142,6 +142,7 @@ This was tried with a pretend microphone only.
 | `barklog run` | listen (the service does this) |
 | `barklog analyze FILE` | check a recording without logging it, `--started 08:30` for clock times |
 | `barklog run --calibrate`, then `barklog calibration` | pick a threshold from your own data |
+| `barklog learn-dog` | [learn](docs/own-dog.md) to tell your dog from other dogs |
 | `barklog devices` | list microphones |
 | `barklog test-notify` | try out ntfy and the webhook |
 
@@ -233,7 +234,8 @@ follow after a month of use.
 ## Good to know
 
 - Where the microphone stands matters more than any setting. See [tuning](docs/tuning.md).
-- It cannot tell your dog from the neighbour's, or from one on TV.
+- It counts every dog, also one on TV. It can [learn to tell yours from the neighbour's](docs/own-dog.md)
+  from recordings of both. On public recordings that was right about 7 to 8 times in 10.
 - What is stored and sent: [docs/privacy.md](docs/privacy.md).
 
 ## Development

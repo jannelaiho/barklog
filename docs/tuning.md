@@ -30,7 +30,7 @@ you are done: `barklog calibration --clear`. Then `sudo systemctl start barklog`
 | Cause | Try |
 |---|---|
 | TV dogs | Move the microphone away from the TV. A classifier hears a real dog there. |
-| Neighbour's dog | Usually quieter, so it scores lower: raise the threshold. |
+| Neighbour's dog | Usually quieter, so it scores lower: raise the threshold. If that is not enough, barklog can [learn the difference](own-dog.md). |
 | Talking, radio, creaking doors | Raise the threshold to 0.15 or 0.2. |
 | Other animals | Same. Sounds that score higher as another animal are left out already. |
 
@@ -140,6 +140,57 @@ A sound is recognised like a bark: heard twice, with two windows in a row. What 
 - **Adding "Ding" to the doorbell:** finds many more, but far too much else sets it off.
 - **Adding "Glass" or "Breaking" to breaking glass:** at least twice the false alarms.
 - **For whining, only windows where it scores higher than "Bark":** hardly any whines are left.
+
+### Your own dog or another
+
+`tools/evaluate_own_dog.py` on two public sets in which every dog has a name: 10 dogs recorded by
+[Yin and McCowan](https://archive.org/details/dog_barks), and 40 dogs from online videos in
+[DogSpeak](https://huggingface.co/datasets/ArlingtonCL2/DogSpeak_Dataset). One dog plays your own and
+another the neighbour's, in 90 and 200 pairs. barklog learns from the earlier recordings of both and
+is tried on later ones. A clip is right if most of its barking goes to the right dog. Guessing
+gets 50%.
+
+| | Yin and McCowan | Same, equal noise | DogSpeak | Same, equal noise |
+|---|---|---|---|---|
+| Only a threshold, the best for each pair | 57% | 54% | 54% | 52% |
+| **Learned from all recordings** | **83%** | **87%** | **73%** | **70%** |
+| Your own dog | 83% | 87% | 72% | 70% |
+| The other dog | 84% | 87% | 73% | 70% |
+| Pairs that `learn-dog` accepts | 82 of 90 | 84 of 90 | 147 of 200 | 118 of 200 |
+| Learned, only those pairs | 84% | 88% | 76% | 73% |
+| One pair in ten is below | 72% | 79% | 56% | 57% |
+| Learned from 60 s of each dog | 81% | 85% | 73% | 70% |
+| Learned from 20 s of each dog | 76% | 80% | 71% | 70% |
+| Clips of the other dog with any of it logged as yours | 33% | 24% | 28% | 30% |
+| Two dogs taking turns, both logged | 74% | 71% | 31% | 30% |
+
+What about a dog that it did not learn from, such as one on TV? The share of its clips that was not
+taken for your own:
+
+| Other dogs it learned | Yin and McCowan | Same, equal noise | DogSpeak | Same, equal noise |
+|---|---|---|---|---|
+| 1 | 55% | 53% | 46% | 45% |
+| 3 | 61% | 65% | 58% | 59% |
+| 6 | 58% | 71% | 65% | 63% |
+
+- "Equal noise" means that every clip is made equally loud and gets the same white noise, 20 dB below the
+  bark. Otherwise barklog could tell the dogs apart by the room or the microphone. The noise can't hide all
+  of that.
+- DogSpeak clips last about a second, so there is less to go by. For two dogs taking turns, one clip of each
+  was played with about 2 seconds between them.
+- In a real home, distance and walls make the two dogs differ more than here, which may help, and other
+  noise may hurt. Nobody has tried it.
+- Clips in which barklog hears no dog at all are left out. Nobody has listened to the clips.
+- The settings were chosen on the same recordings, so the numbers are a little optimistic.
+
+It works on YAMNet's 521 scores for each window, with one weight for each score. The last 8
+windows with barking decide together. What was also tried:
+
+- **YAMNet's inner values instead of its scores:** no better, and harder to get at.
+- **Deciding by 4 windows:** wrong more often in long barking.
+- **Deciding by the whole bout:** hardly better, and misses more often that the other dog answers.
+- **Drawing the line without recordings kept aside:** with few recordings of one dog, most of its barks
+  went to the other one.
 
 ### How a bark is recognised, and what else was tried
 

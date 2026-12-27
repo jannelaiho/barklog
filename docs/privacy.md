@@ -31,7 +31,7 @@ docker volume rm barklog_log
 Building the image also fetches programs from Docker Hub, Debian and PyPI, which tells them no more
 than any download does.
 
-The system journal, or `docker compose logs` in Docker, gets starts, stops, problems, and which other sounds are turned on. Barks and
+The system journal, or `docker compose logs` in Docker, gets starts, stops, problems, which other sounds are turned on, and whether other dogs are kept apart. Barks and
 other sounds are not logged there, but the time of
 a problem can hint at one: for example when a push, a clip or the log itself could not be
 written, or when the warning about a silent microphone comes about 30 seconds after the last
@@ -46,6 +46,14 @@ command shows is also kept in Docker's own log until that command ends, except f
   other sounds that people make are not among the choices, on purpose. After you
   turn a sound off, no message mentions it any more, but what was logged stays in the log, and
   `barklog web` shows it, until you delete the log.
+- **`barklog learn-dog`**: reads the recordings in the two folders you name, on this computer, and
+  changes nothing in them. It stores `~/.local/share/barklog/own-dog.json`: 522 numbers that say how
+  your dog differs from the others, and which sound model they belong to. No sound, times or names,
+  and no speech can be made from them. The recordings are yours to delete. Saving them in the first place is `save_clips`, below.
+- **`only_own_dog`**: other dogs are stored as "another dog", with the same facts as a bout of barking.
+  Without the setting they are stored too, as barking. `barklog web`, `today`, `week` and
+  `barklog digest` show them. No push, MQTT message or daily digest that is sent mentions them, and
+  `save_clips` doesn't save them.
 - **ntfy, webhook, MQTT**: a message with the kind of sound, the time and the score of a bout, and
   over MQTT its duration. Never audio. This does leave your home if the server is outside it. Topics on the
   public ntfy.sh server can be read by anyone who guesses the name, and a barking dog can hint

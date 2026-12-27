@@ -8,6 +8,7 @@ threshold = 0.1        # a bark starts at this score. Lower catches more, and mo
 release = 0.1          # a bark lasts until the score drops below this
 min_windows = 2        # half-second steps in a row a bark needs. With 1, use a threshold near 0.4.
 merge_gap = 10         # seconds of quiet that end a bout
+only_own_dog = false   # true keeps other dogs apart. Run `barklog learn-dog` first: docs/own-dog.md
 
 [sounds]               # other sounds to log. docs/tuning.md says how reliable each one is.
 howling = false

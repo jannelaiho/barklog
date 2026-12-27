@@ -12,6 +12,8 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
+
 from . import __version__
 from . import config as configuration
 from .capture import CaptureError, audio_file, list_devices, microphone
@@ -28,6 +30,7 @@ from .digest import (
     span,
 )
 from .events import BARKING, Bout, BoutTracker
+from .own_dog import GOOD_ENOUGH, LearningError, OwnDog, check, learn, own_dog_path, require_enough
 from .sounds import Trackers, spoken
 from .store import Store
 
@@ -68,6 +71,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     calibration = commands.add_parser("calibration", help="report on `run --calibrate` data")
     calibration.add_argument("--clear", action="store_true", help="delete the calibration data")
+    learning = commands.add_parser("learn-dog", help="learn to tell your dog from other dogs")
+    learning.add_argument(
+        "--mine", type=Path, required=True, metavar="FOLDER", help="recordings of your own dog"
+    )
+    learning.add_argument(
+        "--others", type=Path, required=True, metavar="FOLDER", help="recordings of the others"
+    )
     commands.add_parser("devices", help="list microphones")
     commands.add_parser("test-notify", help="send a test message to ntfy and the webhook")
     commands.add_parser("download-model", help="fetch the YAMNet model (4 MB)")
@@ -97,8 +107,7 @@ def cmd_run(args, config: Config) -> None:
     if sys.stderr.isatty():
         log.setLevel(logging.DEBUG)
     config.storage.save_clips |= args.save_clips
-    download_model()
-    classify = Classifier(sounds=config.sounds.chosen)
+    classify = classifier(config)
     store = Store(config.database)
     store.lock()
 
@@ -113,6 +122,8 @@ def cmd_run(args, config: Config) -> None:
         log.info("listening, threshold %.2f, log in %s", threshold, config.database)
         if config.sounds.chosen:
             log.info("also logging: %s", ", ".join(map(spoken, config.sounds.chosen)))
+        if config.detection.only_own_dog:
+            log.info("keeping other dogs apart")
         if config.storage.save_clips:
             log.warning("saving audio clips to %s", config.clips_dir)
         if config.notify.digest_at:
@@ -181,8 +192,7 @@ def cmd_web(args, config: Config) -> None:
 
 
 def cmd_analyze(args, config: Config) -> None:
-    download_model()
-    classify = Classifier(sounds=config.sounds.chosen)
+    classify = classifier(config)
     trackers = Trackers(config)
     found: list[Bout] = []
     best = length = 0.0
@@ -191,7 +201,7 @@ def cmd_analyze(args, config: Config) -> None:
     for window in windows:
         result = classify(window.samples)
         best, length = max(best, result.score), window.end
-        changes = trackers.update(window.start, window.end, result.scores)
+        changes = trackers.update(window.start, window.end, result.scores, result.own)
         found += [c.bout for c in changes if c.kind == "ended"]
     found += [c.bout for c in trackers.finish()]
     bouts = [b for b in found if b.kind == BARKING]
@@ -241,6 +251,56 @@ def cmd_calibration(args, config: Config) -> None:
         print(f"  {when}  {bout.peak:.2f}  {span(bout.duration):>9}  sounded most like: {label}")
 
 
+def cmd_learn_dog(args, config: Config) -> int:
+    if args.mine.resolve() == args.others.resolve():
+        raise LearningError("--mine and --others are the same folder")
+    download_model()
+    classify = Classifier()
+    own = barks_in(args.mine, classify, config.detection.threshold)
+    others = barks_in(args.others, classify, config.detection.threshold)
+    require_enough("your own dog", own)
+    require_enough("the other dogs", others)
+    right = check(own, others)
+    print("Checked on recordings kept aside while learning:")
+    print(f"  your dog: {right[0]} of {len(own)} right")
+    print(f"  others:   {right[1]} of {len(others)} right")
+    if right[0] < GOOD_ENOUGH * len(own) or right[1] < GOOD_ENOUGH * len(others):
+        print("That is too close to guessing, so nothing was saved. More recordings may help,")
+        print("from more days and from the place where barklog listens.")
+        return 1
+    model = learn(own, others)
+    try:
+        model.save(own_dog_path())
+    except OSError as e:
+        raise LearningError(f"cannot write {own_dog_path()}: {e.strerror}") from e
+    print(f"Saved in {own_dog_path()}. It holds numbers, no sound.")
+    if not config.detection.only_own_dog:
+        print("To use it, set only_own_dog = true under [detection] in the config file.")
+    print("If barklog is already running, restart it.")
+    return 0
+
+
+def barks_in(folder: Path, classify: Classifier, threshold: float) -> list[np.ndarray]:
+    """The scores of every window with barking, for each recording that has any. In order of
+    name, which for saved clips is the order of time."""
+    try:
+        files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
+    except OSError as e:
+        raise LearningError(f"cannot read the folder {folder}: {e.strerror}") from e
+    found = []
+    for path in files:
+        rows = [
+            classify.scores(window.samples)
+            for window in audio_file(path)
+            if classify(window.samples).score >= threshold
+        ]
+        if rows:
+            found.append(np.array(rows))
+        else:
+            print(f"No barking in {path.name}, leaving it out.")
+    return found
+
+
 def cmd_devices(args, config: Config) -> None:
     print(list_devices())
 
@@ -269,10 +329,17 @@ COMMANDS = {
     "web": cmd_web,
     "analyze": cmd_analyze,
     "calibration": cmd_calibration,
+    "learn-dog": cmd_learn_dog,
     "devices": cmd_devices,
     "test-notify": cmd_test_notify,
     "download-model": cmd_download_model,
 }
+
+
+def classifier(config: Config) -> Classifier:
+    own_dog = OwnDog.load(own_dog_path()) if config.detection.only_own_dog else None
+    download_model()
+    return Classifier(sounds=config.sounds.chosen, own_dog=own_dog)
 
 
 def replay(rows, settings: Detection, threshold: float) -> list[Bout]:

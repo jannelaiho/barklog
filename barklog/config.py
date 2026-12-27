@@ -37,6 +37,7 @@ class Detection:
     release: float = 0.1  # and lasts until the score drops below this one
     min_windows: int = 2  # consecutive windows needed to start (0.5 s apart)
     merge_gap: float = 10.0  # barks closer together than this are one bout, seconds
+    only_own_dog: bool = False  # needs `barklog learn-dog` first, see docs/own-dog.md
 
 
 @dataclass

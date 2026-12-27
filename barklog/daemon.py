@@ -14,7 +14,7 @@ import numpy as np
 from .capture import SILENCE_WARNING_SECONDS, Window, write_wav
 from .classify import HOP, SAMPLE_RATE, Result
 from .config import Config
-from .events import BARKING, Bout
+from .events import BARKING, OTHER_DOG, Bout
 from .notify import Notifier
 from .sounds import Trackers, spoken
 from .store import Store
@@ -96,10 +96,12 @@ def listen(
         for change in changes:
             bout = change.bout
             recorder = clips if bout.kind == BARKING else None
+            tell = bout.kind != OTHER_DOG  # that one is only logged, so that mistakes show
             if change.kind == "started":
                 ids[bout.kind] = store.add_bout(bout)
                 log.debug("%s started (score %.2f)", spoken(bout.kind), bout.peak)
-                notifier.started(bout)
+                if tell:
+                    notifier.started(bout)
                 if recorder:
                     recorder.started()
             elif change.kind == "updated":
@@ -108,7 +110,8 @@ def listen(
                 log.debug(
                     "%s ended after %.0f s, peak %.2f", spoken(bout.kind), bout.duration, bout.peak
                 )
-                notifier.ended(bout)
+                if tell:
+                    notifier.ended(bout)
                 if recorder:
                     recorder.ended(bout)
 
@@ -145,7 +148,7 @@ def listen(
                 clips.feed(window)
             if calibrate and result.score >= CALIBRATION_FLOOR:
                 store.add_calibration(window.start, window.end, result.score, result.top_label)
-            apply(trackers.update(window.start, window.end, result.scores))
+            apply(trackers.update(window.start, window.end, result.scores, result.own))
     finally:
         apply(trackers.finish())
         if session is not None:

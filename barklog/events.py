@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
 from .config import Detection
 
 BARKING = "barking"
+OTHER_DOG = "another_dog"
+
+# Windows. More is surer whose bark it is, but slower to notice that the other dog answers.
+MEMORY = 8
 
 
 @dataclass
@@ -94,3 +99,53 @@ class BoutTracker:
     def _extend(bout: Bout, end: float, score: float) -> None:
         bout.end = max(bout.end, end)
         bout.peak = max(bout.peak, score)
+
+
+class Whose:
+    """Gives each bark to your own dog or to another, by the last few windows with barking.
+
+    It recognises the start of a burst like BoutTracker does, and holds the windows back until
+    then. So all of them go to the same dog, and no bark is lost between the two."""
+
+    def __init__(self, settings: Detection):
+        self._settings = settings
+        self._recent: deque[float] = deque(maxlen=MEMORY)
+        self._last = 0.0  # window with barking
+        self._barking = False
+        self._held: list[tuple[float, float, float]] = []
+
+    def update(
+        self, start: float, end: float, score: float, own: float
+    ) -> list[tuple[float, float, dict[str, float]]]:
+        """Feed one analysis window. Returns windows with a score for each of the two."""
+        s = self._settings
+        ready = []
+        if not 0 <= start - self._last < s.merge_gap:  # also when sound was lost or the clock set
+            ready = self.finish()
+        if score >= s.release:
+            self._recent.append(own)
+            self._last = start
+        self._held.append((start, end, score))
+        if self._barking:
+            self._barking = score >= s.release
+        elif score >= s.threshold:
+            if len(self._held) < s.min_windows:
+                return ready
+            self._barking = True
+        return ready + self._release()
+
+    def finish(self) -> list[tuple[float, float, dict[str, float]]]:
+        """Forget which dog it was: the next bark may be another's."""
+        ready = self._release()
+        self._barking = False
+        self._recent.clear()
+        return ready
+
+    def _release(self) -> list[tuple[float, float, dict[str, float]]]:
+        held, self._held = self._held, []
+        mine = self._barking and sum(self._recent) >= 0
+        other = self._barking and not mine
+        return [
+            (start, end, {BARKING: score * mine, OTHER_DOG: score * other})
+            for start, end, score in held
+        ]

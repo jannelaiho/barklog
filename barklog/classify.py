@@ -7,7 +7,7 @@ import math
 import os
 import urllib.request
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -76,6 +76,7 @@ class Result:
     score: float  # how much it is a dog, 0..1. A ranking, not a probability.
     top_label: str  # the most likely sound of all 521 classes
     others: dict[str, float] = field(default_factory=dict)  # the same for each sound that is on
+    own: float | None = None  # above 0 for your own dog, if barklog has learned it
 
     @property
     def scores(self) -> dict[str, float]:
@@ -83,7 +84,12 @@ class Result:
 
 
 class Classifier:
-    def __init__(self, path: Path | None = None, sounds: Iterable[str] = ()):
+    def __init__(
+        self,
+        path: Path | None = None,
+        sounds: Iterable[str] = (),
+        own_dog: Callable[[np.ndarray], np.ndarray] | None = None,
+    ):
         from ai_edge_litert.interpreter import Interpreter
 
         path = path or model_path()
@@ -98,6 +104,7 @@ class Classifier:
             kind: (self._find(SOUNDS[kind].labels), self._find(SOUNDS[kind].unless))
             for kind in sounds
         }
+        self._own_dog = own_dog
         self._model = Interpreter(model_path=str(path), num_threads=1)
         self._model.allocate_tensors()
         self._input = self._model.get_input_details()[0]["index"]
@@ -132,4 +139,5 @@ class Classifier:
             score([self._bark], self._others),
             top,
             {kind: score(*labels) for kind, labels in self._sounds.items()},
+            float(self._own_dog(first)) if self._own_dog else None,
         )

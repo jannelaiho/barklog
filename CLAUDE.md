@@ -18,7 +18,8 @@ This file loads on every call. Keep it short and put details in the docs below.
 - `tests/`, with two short recordings in `tests/fixtures/`.
 - `tools/`: measure accuracy on public sets, `evaluate_esc50.py` for dogs and other sounds,
   `evaluate_musan.py` for false alarms per hour of speech and music, `evaluate_sounds.py` for the
-  sounds other than barking, which `sounds` lists.
+  sounds other than barking, which `sounds` lists, `evaluate_own_dog.py` for telling dogs apart,
+  which `own_dog` learns.
 - `install.sh`, `systemd/`: the Raspberry Pi service.
 - `Dockerfile`, `compose.yaml`: the same in Docker. `docker/config/` holds the user's settings.
 - `scripts/dev/`: setup, checks and pull request helpers. Not shipped to users.

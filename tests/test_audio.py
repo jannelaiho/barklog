@@ -178,7 +178,7 @@ def test_analyze_names_the_sounds_that_are_on(tmp_path, monkeypatch, capsys):
     windows, hears = scripted(*[{"howling": 0.9}] * 5)
     asked = []
     monkeypatch.setattr(cli, "download_model", lambda: None)
-    monkeypatch.setattr(cli, "Classifier", lambda sounds: asked.extend(sounds) or hears)
+    monkeypatch.setattr(cli, "Classifier", lambda sounds, own_dog: asked.extend(sounds) or hears)
     monkeypatch.setattr(cli, "audio_file", lambda *_, **__: windows)
     assert cli.main(["--config", str(path), "analyze", "x.wav"]) == 0
     sentence, facts, howl = capsys.readouterr().out.splitlines()

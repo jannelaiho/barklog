@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from .config import Config
-from .events import BARKING, BoutTracker, Change
+from .events import BARKING, OTHER_DOG, BoutTracker, Change, Whose
 
 THRESHOLD = 0.1
 MIN_WINDOWS = 2
@@ -52,14 +52,33 @@ class Trackers:
         )
         for kind in config.sounds.chosen:
             self._trackers[kind] = BoutTracker(settings, kind)
+        self._whose = Whose(config.detection) if config.detection.only_own_dog else None
+        if self._whose:
+            self._trackers[OTHER_DOG] = BoutTracker(config.detection, OTHER_DOG)
 
-    def update(self, start: float, end: float, scores: dict[str, float]) -> list[Change]:
-        """Feed one analysis window, with a score for every sound that is on."""
-        return [
-            change
-            for kind, tracker in self._trackers.items()
-            for change in tracker.update(start, end, scores[kind])
-        ]
+    def update(
+        self, start: float, end: float, scores: dict[str, float], own: float | None = None
+    ) -> list[Change]:
+        """Feed one analysis window, with a score for every sound that is on. If other dogs are
+        kept apart, `own` says how much it is your own."""
+        if not self._whose:
+            return self._feed(start, end, scores)
+        assert own is not None, "the classifier has not learned your dog"
+        others = {kind: score for kind, score in scores.items() if kind != BARKING}
+        changes = self._feed(start, end, others)
+        for window in self._whose.update(start, end, scores[BARKING], own):
+            changes += self._feed(*window)
+        return changes
 
     def finish(self) -> list[Change]:
-        return [change for tracker in self._trackers.values() for change in tracker.finish()]
+        changes = []
+        for window in self._whose.finish() if self._whose else []:
+            changes += self._feed(*window)
+        return changes + [c for tracker in self._trackers.values() for c in tracker.finish()]
+
+    def _feed(self, start: float, end: float, scores: dict[str, float]) -> list[Change]:
+        return [
+            change
+            for kind, score in scores.items()
+            for change in self._trackers[kind].update(start, end, score)
+        ]
