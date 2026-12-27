@@ -1,0 +1,6 @@
+# Only what the build needs, so that no settings, logs or recordings end up in the image.
+*
+!barklog/*.py
+!LICENSE
+!README.md
+!pyproject.toml

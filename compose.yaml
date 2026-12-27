@@ -1,0 +1,42 @@
+# barklog in Docker, for Linux. README.md says how to use it.
+name: barklog
+
+x-common: &common
+  image: localhost/barklog  # built here. It is not published anywhere.
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  barklog:
+    <<: *common
+    build: .
+    restart: unless-stopped
+    # Not `devices:`, which copies what is there at the start: a microphone that is plugged in
+    # later would stay invisible. 116 is the number of all sound devices in Linux.
+    device_cgroup_rules: ["c 116:* rw"]
+    group_add: ["${AUDIO_GID:-29}"]  # the group that may use them, 29 on Debian and Ubuntu
+    volumes:
+      - /dev/snd:/dev/snd
+      - &log log:/data
+      - &settings ./docker/config:/config/barklog:ro
+      - &timezone
+        type: bind
+        source: /etc/localtime
+        target: /etc/localtime
+        read_only: true
+        bind: {create_host_path: false}
+
+  # Only for `docker compose run --rm web`. It uses the network of the computer itself, because
+  # the page is open to the same computer alone, and in a network of its own that is nobody.
+  web:
+    <<: *common
+    profiles: [web]
+    pull_policy: never
+    network_mode: host
+    entrypoint: [barklog, web]
+    volumes: [*log, *settings, *timezone]
+
+volumes:
+  log:

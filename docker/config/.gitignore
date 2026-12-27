@@ -1,0 +1,3 @@
+# Your config.toml goes here. It may hold passwords, so git leaves it alone.
+*
+!.gitignore

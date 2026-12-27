@@ -79,3 +79,7 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   alone unless started with `--lan`, and always needs the random key in its link. It is not part of
   the service, because it shows when a home is empty. A page that is always on would need a lasting
   password and encryption, and nobody has asked for one.
+- 2026-12-27: the Docker image is built on the user's own computer and not published, because each
+  publishing needs the owner's yes and then upkeep. The container may use sound devices and no others, so
+  a microphone plugged in later works without full privileges. The web page is a separate command
+  that uses the computer's own network, because in the container's network nobody could open it.

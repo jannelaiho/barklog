@@ -20,6 +20,7 @@ This file loads on every call. Keep it short and put details in the docs below.
   `evaluate_musan.py` for false alarms per hour of speech and music, `evaluate_sounds.py` for the
   sounds other than barking, which `sounds` lists.
 - `install.sh`, `systemd/`: the Raspberry Pi service.
+- `Dockerfile`, `compose.yaml`: the same in Docker. `docker/config/` holds the user's settings.
 - `scripts/dev/`: setup, checks and pull request helpers. Not shipped to users.
 
 ## Rules

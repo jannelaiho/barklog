@@ -17,7 +17,12 @@ rm ~/.local/share/barklog/barklog.db*
 sudo systemctl start barklog
 ```
 
-The system journal gets starts, stops, problems, and which other sounds are turned on. Barks and
+In Docker the log, the model and any clips are in a volume that only the administrator of the computer
+can read. `docker compose down --volumes` deletes all of it, clips too. Your settings stay in
+`docker/config`. Building the image also fetches programs from Docker Hub, Debian and PyPI, which tells
+them no more than any download does.
+
+The system journal, or `docker compose logs` in Docker, gets starts, stops, problems, and which other sounds are turned on. Barks and
 other sounds are not logged there, but the time of
 a problem can hint at one: for example when a push, a clip or the log itself could not be
 written, or when the warning about a silent microphone comes about 30 seconds after the last

@@ -81,6 +81,38 @@ ExecStart=
 ExecStart=/home/you/.local/share/barklog/venv/bin/barklog run
 ```
 
+## Docker
+
+For a computer that already runs Docker, with 64-bit Linux on a PC or a Raspberry Pi 4 or 5. Docker on
+Windows and macOS can't reach the microphone, so there use the steps under "Try it". You need Docker
+Compose too.
+
+```
+git clone https://github.com/jannelaiho/barklog && cd barklog
+docker compose up -d --build                # builds the image here, then listens
+docker compose run --rm barklog devices     # find your microphone
+cp config.example.toml docker/config/config.toml
+nano docker/config/config.toml              # set audio.device
+docker compose restart
+docker compose logs                         # any problems?
+docker compose run --rm barklog today       # bark, wait 10 s, look
+```
+
+It starts at boot and after the microphone was unplugged, if Docker itself starts at boot. To update,
+run `git pull` and the second line again. The log and the settings stay. The other commands work like `today` does, and
+the web page is `docker compose run --rm web`, with `--lan` at the end to open it on your phone.
+
+- The container gets the sound devices, but no other rights over the computer.
+- "Permission denied" about a sound device, or no microphones in the list though one is plugged in?
+  Your system may have another number for the group `audio` than 29. Put `AUDIO_GID=` and the number that
+  `getent group audio` shows in a file named `.env`, and run the second line again.
+- barklog runs as user 1000. If that isn't you, it must still be allowed to read `config.toml`.
+- It uses the time zone of the computer and waits for the right time like the service does. But if a
+  Pi has been without network for many hours and barklog then restarts, it waits until the network is back.
+- `analyze` reads only 16 kHz mono WAV here, because ffmpeg would make the image much bigger.
+
+This was tried with a pretend microphone only.
+
 ## Commands
 
 | | |
