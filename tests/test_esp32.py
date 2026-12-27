@@ -35,7 +35,9 @@ def test_the_cut_network_hears_the_same(model):
     windows = [w.samples for name in ("dog", "baby") for w in audio_file(FIXTURES / f"{name}.wav")]
     expected = [ours(w).score for w in windows]
     assert max(expected) > 0.5 and min(expected) < 0.05
-    assert [board(w).score for w in windows] == pytest.approx(expected, abs=0.02)
+    # The code for such boards rounds a little differently. docs/esp32.md has how much.
+    margin = 0.04 if board.micro else 0.02
+    assert [board(w).score for w in windows] == pytest.approx(expected, abs=margin)
 
 
 def test_the_picture_is_the_one_the_model_makes_itself(model):
@@ -83,14 +85,6 @@ def test_the_cut_network_leaves_out_what_a_small_board_cannot_do(model):
     graph = small.subgraphs[0]
     ends = [graph.tensors[i] for i in (*graph.inputs, *graph.outputs)]
     assert [t.type for t in ends] == [schema.TensorType.INT8] * 2
-
-
-def test_the_second_run_matters_only_if_the_first_leaves_a_chance():
-    from evaluate_esp32 import second_run_matters
-
-    assert second_run_matters([0.02, 0.9], 0.1)
-    assert not second_run_matters([0.009, 1.0], 0.1)  # the root of 0.009 is below 0.1
-    assert not second_run_matters([0.9], 0.1)  # another animal scored higher, so there was none
 
 
 def test_longer_steps_can_miss_a_short_bark():

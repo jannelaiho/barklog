@@ -16,7 +16,7 @@ from .classify import HOP, SAMPLE_RATE, Result
 from .config import Config
 from .events import BARKING, OTHER_DOG, Bout
 from .notify import Notifier
-from .sounds import Trackers, spoken
+from .sounds import THRESHOLD, Trackers, spoken
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,14 @@ class ClipRecorder:
         except OSError as e:
             # Keep listening. The file name holds the time of the bark, so leave it out.
             log.error("could not save a clip to %s: %s", self.folder, e.strerror)
+
+
+def floors(config: Config, calibrate: bool = False) -> dict[str, float]:
+    """The lowest score of each sound that can change what `listen` stores."""
+    barking = config.detection.release  # never above the threshold
+    if calibrate:
+        barking = min(barking, CALIBRATION_FLOOR)
+    return {BARKING: barking} | dict.fromkeys(config.sounds.chosen, THRESHOLD)
 
 
 def listen(

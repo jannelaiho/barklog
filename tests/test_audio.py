@@ -19,11 +19,11 @@ from barklog.classify import (
     download_model,
 )
 from barklog.config import Config
-from barklog.daemon import ClipRecorder, listen
+from barklog.daemon import ClipRecorder, floors, listen
 from barklog.denoise import denoise
 from barklog.events import Bout
 from barklog.notify import Notifier
-from barklog.sounds import SOUNDS
+from barklog.sounds import SOUNDS, Trackers
 from barklog.store import Store
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -133,6 +133,89 @@ def test_other_sounds_change_nothing_about_barks(classify):
             assert classify(window.samples).others == {}
 
 
+@pytest.mark.parametrize(
+    ("first", "runs", "expected"),
+    [
+        ({"Dog": 0.009}, 1, 0),  # the root of 0.009 is below 0.1, whatever comes second
+        ({"Dog": 0.011}, 2, 0.105),
+        ({"Dog": 0.4}, 2, 0.632),
+        ({"Dog": 0.4, "Pig": 0.5}, 1, 0),
+        ({"Howl": 0.3, "Dog": 0.009}, 2, 0),  # the howl needs it, and the dog stays at 0
+    ],
+)
+def test_the_model_runs_again_only_if_that_can_change_the_log(
+    classify, monkeypatch, config, first, runs, expected
+):
+    config.sounds.howling = True
+    frugal = Classifier(sounds=config.sounds.chosen, floors=floors(config))
+    everything = dict.fromkeys(classify.labels, 1.0)
+    hearings = [labelled(classify, first), labelled(classify, everything)]
+    monkeypatch.setattr(frugal, "scores", lambda _: hearings.pop(0))
+    assert frugal(np.zeros(WINDOW, np.float32)).score == pytest.approx(expected, abs=0.001)
+    assert 2 - len(hearings) == runs
+
+
+def test_floors_are_the_lowest_scores_that_the_log_uses(config):
+    config.sounds.doorbell = True
+    config.detection.threshold, config.detection.release = 0.3, 0.2
+    assert floors(config) == {"barking": 0.2, "doorbell": 0.1}
+    assert floors(config, calibrate=True) == {"barking": 0.05, "doorbell": 0.1}
+    config.detection.release = 0.02
+    assert floors(config, calibrate=True)["barking"] == 0.02
+
+
+@pytest.mark.parametrize("only_own_dog", [False, True])
+def test_no_bout_depends_on_a_score_below_its_floor(config, only_own_dog):
+    config.sounds.howling = True
+    config.detection.only_own_dog = only_own_dog
+    config.detection.threshold, config.detection.release = 0.3, 0.15
+    config.detection.merge_gap = 2
+    lowest = floors(config)
+    random = np.random.default_rng(0)
+    exact, floored = Trackers(config), Trackers(config)
+    started = 0
+    for i in range(5000):
+        scores = {kind: float(random.uniform(0, 0.5)) for kind in lowest}
+        kept = {kind: score if score >= lowest[kind] else 0.0 for kind, score in scores.items()}
+        at, own = i * 0.5, float(random.normal())
+        changes = exact.update(at, at + 0.975, scores, own)
+        assert floored.update(at, at + 0.975, kept, own) == changes
+        started += sum(c.kind == "started" for c in changes)
+    assert started > 100
+
+
+@pytest.mark.parametrize("calibrate", [False, True])
+def test_run_stores_the_same_as_with_exact_scores(
+    tmp_path, config, classify, monkeypatch, calibrate
+):
+    source = day_with_a_dog(tmp_path)
+    dog = np.concatenate([w.samples[:HOP] for w in audio_file(FIXTURES / "dog.wav")])
+    day = np.concatenate([w.samples[:HOP] for w in audio_file(source)])
+    write_wav(source, np.concatenate([day, dog * 0.02]))  # too faint for a bout
+    exact = run(config, audio_file(source, start=1000), classify, calibrate=calibrate)
+
+    calls = []
+
+    class Counting(Classifier):
+        def scores(self, window):
+            calls.append(1)
+            return super().scores(window)
+
+    path = tmp_path / "config.toml"
+    path.write_text(f"[storage]\ndatabase = '{tmp_path / 'frugal.db'}'\n")
+    monkeypatch.setattr(cli, "Classifier", Counting)
+    monkeypatch.setattr(cli, "microphone", lambda _: audio_file(source, start=1000))
+    monkeypatch.setattr(cli.signal, "signal", lambda *_: None)
+    assert cli.main(["--config", str(path), "run", *["--calibrate"] * calibrate]) == 0
+
+    stored = Store(tmp_path / "frugal.db")
+    assert stored.bouts(0, 1e10) == exact.bouts(0, 1e10) != []
+    assert stored.calibration() == exact.calibration()
+    assert any(row[2] < 0.1 for row in stored.calibration()) == calibrate
+    windows = sum(1 for _ in audio_file(source))
+    assert windows < len(calls) < 1.5 * windows
+
+
 def scripted(*scores):
     """Windows and a classifier that hears `scores` in them, one for each window."""
     windows = [
@@ -178,7 +261,7 @@ def test_analyze_names_the_sounds_that_are_on(tmp_path, monkeypatch, capsys):
     windows, hears = scripted(*[{"howling": 0.9}] * 5)
     asked = []
     monkeypatch.setattr(cli, "download_model", lambda: None)
-    monkeypatch.setattr(cli, "Classifier", lambda sounds, own_dog: asked.extend(sounds) or hears)
+    monkeypatch.setattr(cli, "Classifier", lambda sounds, **_: asked.extend(sounds) or hears)
     monkeypatch.setattr(cli, "audio_file", lambda *_, **__: windows)
     assert cli.main(["--config", str(path), "analyze", "x.wav"]) == 0
     sentence, facts, howl = capsys.readouterr().out.splitlines()

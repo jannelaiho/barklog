@@ -7,7 +7,7 @@ import math
 import os
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -89,7 +89,10 @@ class Classifier:
         path: Path | None = None,
         sounds: Iterable[str] = (),
         own_dog: Callable[[np.ndarray], np.ndarray] | None = None,
+        floors: Mapping[str, float] | None = None,
     ):
+        """`floors` has the lowest score that matters for each kind of sound. One below it may
+        come out as 0, which saves the slow second run. Without it, every score is exact."""
         from ai_edge_litert.interpreter import Interpreter
 
         path = path or model_path()
@@ -105,6 +108,7 @@ class Classifier:
             for kind in sounds
         }
         self._own_dog = own_dog
+        self._floors = dict(floors or {})
         self._model = Interpreter(model_path=str(path), num_threads=1)
         self._model.allocate_tensors()
         self._input = self._model.get_input_details()[0]["index"]
@@ -125,19 +129,23 @@ class Classifier:
         top = self.labels[int(first.argmax())]
         second: np.ndarray | None = None
 
-        def score(labels: list[int], unless: list[int]) -> float:
+        def score(kind: str, labels: list[int], unless: list[int]) -> float:
             nonlocal second
+            floor = self._floors.get(kind, 0.0)
             once = float(first[labels].max())
             # A hen or a cat also sounds a little like a dog, but more like itself.
             if unless and first[unless].max() > once:
+                return 0.0
+            # The second score is at most 1, so this is the most the result can be.
+            if math.sqrt(once) < floor:
                 return 0.0
             if second is None:  # not before it is needed, because this is the slow part
                 second = self.scores(denoise(window))
             return math.sqrt(once * float(second[labels].max()))
 
         return Result(
-            score([self._bark], self._others),
+            score(BARKING, [self._bark], self._others),
             top,
-            {kind: score(*labels) for kind, labels in self._sounds.items()},
+            {kind: score(kind, *labels) for kind, labels in self._sounds.items()},
             float(self._own_dog(first)) if self._own_dog else None,
         )

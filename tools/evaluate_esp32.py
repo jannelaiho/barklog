@@ -4,9 +4,9 @@
 
 The sets are those of evaluate_esc50.py and evaluate_musan.py, which say where to get them. An
 ESP32-S3 needs about half a second to run the model once. barklog starts a window every
-0.49 seconds and runs the model twice for it. This tries longer steps between windows, and counts
-how often the second run could change the result at all. The scores are those of barklog's own
-model: tools/esp32_model.py checks that the board's gives the same.
+0.49 seconds, and runs the model a second time for it if that can change what is logged. This
+tries longer steps between windows, and counts how often the second run is needed. The scores are
+those of barklog's own model: tools/esp32_model.py checks that the board's gives the same.
 """
 
 import os
@@ -24,48 +24,42 @@ from evaluate_esc50 import sounds
 from evaluate_musan import KINDS
 
 from barklog.capture import audio_file
-from barklog.classify import BARK_LABEL, HOP, SAMPLE_RATE, WINDOW, Classifier, download_model
-from barklog.config import Detection
+from barklog.classify import HOP, SAMPLE_RATE, WINDOW, Classifier, download_model
+from barklog.config import Config, Detection
+from barklog.daemon import floors
 from barklog.events import BoutTracker
 
 GRID = HOP // 2  # every step below is a whole number of these
 STEPS = (2, 3, 4)
 WAYS = [(steps, need) for steps in STEPS for need in (2, 1)]  # and windows in a row
 ONE_RUN = (0.508, 0.650)  # seconds for one run on an ESP32-S3, as others report: docs/esp32.md
-DEFAULT = Detection()
 
 # For each window: the score, and whether the second run was needed for it.
 Heard = np.ndarray
 
 
 class Counting(Classifier):
-    """Remembers the dog score of each run for the last window."""
+    """barklog's classifier as `barklog run` has it by default, counting the runs of the model."""
 
     def __init__(self) -> None:
-        super().__init__()
-        self.runs: list[float] = []
+        super().__init__(floors=floors(Config()))
+        self.runs = 0
 
     def scores(self, window: np.ndarray) -> np.ndarray:
-        out = super().scores(window)
-        self.runs.append(float(out[self.labels.index(BARK_LABEL)]))
-        return out
+        self.runs += 1
+        return super().scores(window)
 
 
 classifier = cache(Counting)  # one per process
-
-
-def second_run_matters(runs: Sequence[float], threshold: float) -> bool:
-    """The result is the root of both scores multiplied, and the second is at most 1."""
-    return len(runs) > 1 and runs[0] >= threshold**2
 
 
 def listen(clip: np.ndarray) -> Heard:
     classify = classifier()
     heard = []
     for start in range(0, len(clip) - WINDOW + 1, GRID):
-        classify.runs.clear()
+        classify.runs = 0
         score = classify(clip[start : start + WINDOW]).score
-        heard.append((score, second_run_matters(classify.runs, DEFAULT.threshold)))
+        heard.append((score, classify.runs > 1))
     return np.array(heard, np.float32).reshape(-1, 2)
 
 
@@ -115,7 +109,7 @@ def main(esc50: Path, musan: Path) -> None:
             print(f"{kind + ', false per hour':<26}" + "".join(f"{n:>8.2f}" for n in false))
             again = float(np.concatenate(heard)[:, 1].mean())
             print(f"  {len(paths)} recordings, {hours:.1f} hours")
-            print(f"  the second run matters in {again:.1%} of the windows")
+            print(f"  the second run is needed in {again:.1%} of the windows")
             for steps in STEPS:
                 step = steps * GRID / SAMPLE_RATE
                 busy = " or ".join(f"{run * (1 + again) / step:.0%}" for run in ONE_RUN)
