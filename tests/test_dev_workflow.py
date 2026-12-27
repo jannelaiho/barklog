@@ -220,7 +220,10 @@ class Job(NamedTuple):
 
 def ci_jobs(workflow: str) -> dict[str, Job]:
     """The jobs by id, without the report. Reads only the kinds of YAML that check.yml uses."""
-    text = re.sub(r"(^|\s)#.*$", "", workflow, flags=re.MULTILINE).split("\njobs:\n")[1]
+    text = re.sub(r"(^| +)#.*$", "", workflow, flags=re.MULTILINE).split("\njobs:\n")[1]
+    odd = [line for line in re.findall(r"^  \S.*", text, re.MULTILINE) if line[-1] != ":"]
+    odd += re.findall(r"^  [^\w\s].*", text, re.MULTILINE)
+    assert not odd, f"can't tell whether this is a job: {odd}. Teach this test"
     jobs = {}
     for job in re.split(r"^  (?=[\w-]+:\s*$)", text, flags=re.MULTILINE)[1:]:
         job_id = job.split(":")[0]
@@ -239,7 +242,8 @@ def ci_jobs(workflow: str) -> dict[str, Job]:
             listed = re.findall(r"[^\s,\"]+", values.group(1)) if values else []
             names = [f"{name} ({value})" for value in listed]
         assert names, f"can't tell the names of the job {job_id}: teach this test"
-        jobs[job_id] = Job(names, "    if: ${{ github.event_name == 'pull_request' }}" in job)
+        only = r"^    if: \$\{\{ github\.event_name == 'pull_request' \}\}\s*$"
+        jobs[job_id] = Job(names, bool(re.search(only, job, re.MULTILINE)))
     return jobs
 
 
@@ -275,9 +279,25 @@ def test_a_new_job_is_noticed(job: str, names: list[str]) -> None:
     assert ci_jobs(workflow)["new"].names == names
 
 
-def test_a_job_that_the_tests_cannot_read_is_no_pass() -> None:
+@pytest.mark.parametrize(
+    "job",
+    [
+        "  new:\n    strategy:\n      matrix: ${{ something }}\n",
+        "  new: &name\n    runs-on: x\n",
+        '  "new":\n    runs-on: x\n',
+        "  new: {runs-on: x}\n",
+    ],
+)
+def test_a_job_that_the_tests_cannot_read_is_no_pass(job: str) -> None:
     with pytest.raises(AssertionError, match="new"):
-        ci_jobs("on:\njobs:\n  new:\n    strategy:\n      matrix: ${{ something }}\n")
+        ci_jobs(f"on:\njobs:\n  old:\n    runs-on: x\n{job}")
+
+
+def test_a_step_for_pull_requests_only_does_not_make_the_job_so() -> None:
+    condition = "if: ${{ github.event_name == 'pull_request' }}\n"
+    job = f"  new:\n    steps:\n      - run: x\n        {condition}"
+    assert not ci_jobs(f"on:\njobs:\n{job}")["new"].pull_only
+    assert ci_jobs(f"on:\njobs:\n  new:\n    {condition}")["new"].pull_only
 
 
 @pytest.mark.parametrize(
