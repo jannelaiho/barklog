@@ -10,7 +10,6 @@ import os
 import signal
 import sqlite3
 import sys
-from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -100,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def cmd_run(args, config: Config) -> None:
     from .clock import wait_until_set
-    from .daemon import floors, listen
+    from .daemon import listen
     from .notify import Notifier
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -109,7 +108,7 @@ def cmd_run(args, config: Config) -> None:
     if sys.stderr.isatty():
         log.setLevel(logging.DEBUG)
     config.storage.save_clips |= args.save_clips
-    classify = classifier(config, floors(config, args.calibrate))
+    classify = classifier(config)
     store = Store(config.database)
     store.lock()
 
@@ -194,14 +193,14 @@ def cmd_web(args, config: Config) -> None:
 
 
 def cmd_analyze(args, config: Config) -> None:
-    classify = classifier(config)  # without floors, because it shows the highest score
+    classify = classifier(config)
     trackers = Trackers(config)
     found: list[Bout] = []
     best = length = 0.0
     losses: list[bool] = []
     windows = audio_file(args.file, on_loss=lambda: losses.append(True))
     for window in windows:
-        result = classify(window.samples)
+        result = classify(window.samples)  # without floors: it shows the highest score
         best, length = max(best, result.score), window.end
         changes = trackers.update(window.start, window.end, result.scores, result.own)
         found += [c.bout for c in changes if c.kind == "ended"]
@@ -360,10 +359,10 @@ COMMANDS = {
 }
 
 
-def classifier(config: Config, floors: Mapping[str, float] | None = None) -> Classifier:
+def classifier(config: Config) -> Classifier:
     own_dog = OwnDog.load(own_dog_path()) if config.detection.only_own_dog else None
     download_model()
-    return Classifier(sounds=config.sounds.chosen, own_dog=own_dog, floors=floors)
+    return Classifier(sounds=config.sounds.chosen, own_dog=own_dog)
 
 
 def replay(rows, settings: Detection, threshold: float) -> list[Bout]:

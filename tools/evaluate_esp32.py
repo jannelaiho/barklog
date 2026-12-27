@@ -16,6 +16,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # one process per core is fa
 import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
@@ -29,6 +30,9 @@ from barklog.config import Config, Detection
 from barklog.daemon import floors
 from barklog.events import BoutTracker
 
+# Both the scores and the bouts depend on these. A score too low to matter with them comes out as 0.
+SETTINGS = Detection()
+LOWEST = floors(Config(detection=SETTINGS))
 GRID = HOP // 2  # every step below is a whole number of these
 STEPS = (2, 3, 4)
 WAYS = [(steps, need) for steps in STEPS for need in (2, 1)]  # and windows in a row
@@ -39,11 +43,9 @@ Heard = np.ndarray
 
 
 class Counting(Classifier):
-    """barklog's classifier as `barklog run` has it by default, counting the runs of the model."""
+    """barklog's classifier, counting the runs of the model."""
 
-    def __init__(self) -> None:
-        super().__init__(floors=floors(Config()))
-        self.runs = 0
+    runs = 0
 
     def scores(self, window: np.ndarray) -> np.ndarray:
         self.runs += 1
@@ -58,7 +60,7 @@ def listen(clip: np.ndarray) -> Heard:
     heard = []
     for start in range(0, len(clip) - WINDOW + 1, GRID):
         classify.runs = 0
-        score = classify(clip[start : start + WINDOW]).score
+        score = classify(clip[start : start + WINDOW], LOWEST).score
         heard.append((score, classify.runs > 1))
     return np.array(heard, np.float32).reshape(-1, 2)
 
@@ -69,7 +71,7 @@ def listen_to_file(path: Path) -> Heard:
 
 def bouts(scores: Sequence[float], steps: int, min_windows: int) -> int:
     """How many bouts the log would show with this many grid steps from window to window."""
-    tracker = BoutTracker(Detection(min_windows=min_windows))
+    tracker = BoutTracker(replace(SETTINGS, min_windows=min_windows))
     step, length = steps * GRID / SAMPLE_RATE, WINDOW / SAMPLE_RATE
     changes = []
     for i, score in enumerate(scores):

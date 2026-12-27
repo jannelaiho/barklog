@@ -117,12 +117,9 @@ class Classifier:
         path: Path | None = None,
         sounds: Iterable[str] = (),
         own_dog: Callable[[np.ndarray], np.ndarray] | None = None,
-        floors: Mapping[str, float] | None = None,
         other_animals: bool = True,
     ):
-        """`floors` has the lowest score that matters for each kind of sound. One below it may
-        come out as 0, which saves the slow second run. Without it, every score is exact.
-        Without `other_animals`, a window that scores higher as another animal still counts as a
+        """Without `other_animals`, a window that scores higher as another animal still counts as a
         bark. Only tools/evaluate_esc50.py asks for that, to measure what leaving them out costs."""
         from ai_edge_litert.interpreter import Interpreter
 
@@ -140,7 +137,6 @@ class Classifier:
             for kind in sounds
         }
         self._own_dog = own_dog
-        self._floors = dict(floors or {})
         self._model = Interpreter(model_path=str(path), num_threads=1)
         self._model.allocate_tensors()
         self._input = self._model.get_input_details()[0]["index"]
@@ -154,16 +150,20 @@ class Classifier:
         self._model.invoke()
         return self._model.get_tensor(self._output)[0]
 
-    def __call__(self, window: np.ndarray) -> Result:
+    def __call__(self, window: np.ndarray, floors: Mapping[str, float] | None = None) -> Result:
         """Everything is heard twice: as it is and without steady noise. A bark does well both
-        times. Most other sounds do well at most once."""
+        times. Most other sounds do well at most once.
+
+        `floors` has the lowest score that matters for each kind of sound. One below it may come
+        out as 0, which saves the slow second run. Without it, every score is exact."""
+        floors = floors or {}
         first = self.scores(window)
         top = self.labels[int(first.argmax())]
         second: np.ndarray | None = None
 
         def score(kind: str, labels: list[int], unless: list[int]) -> float:
             nonlocal second
-            floor = self._floors.get(kind, 0.0)
+            floor = floors.get(kind, 0.0)
             once = float(first[labels].max())
             # A hen or a cat also sounds a little like a dog, but more like itself.
             if unless and first[unless].max() > once:

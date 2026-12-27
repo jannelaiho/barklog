@@ -170,11 +170,12 @@ def test_the_model_runs_again_only_if_that_can_change_the_log(
     classify, monkeypatch, config, first, runs, expected
 ):
     config.sounds.howling = True
-    frugal = Classifier(sounds=config.sounds.chosen, floors=floors(config))
+    frugal = Classifier(sounds=config.sounds.chosen)
     everything = dict.fromkeys(classify.labels, 1.0)
     hearings = [labelled(classify, first), labelled(classify, everything)]
     monkeypatch.setattr(frugal, "scores", lambda _: hearings.pop(0))
-    assert frugal(np.zeros(WINDOW, np.float32)).score == pytest.approx(expected, abs=0.001)
+    heard = frugal(np.zeros(WINDOW, np.float32), floors(config))
+    assert heard.score == pytest.approx(expected, abs=0.001)
     assert 2 - len(hearings) == runs
 
 
@@ -215,7 +216,12 @@ def test_run_stores_the_same_as_with_exact_scores(
     dog = np.concatenate([w.samples[:HOP] for w in audio_file(FIXTURES / "dog.wav")])
     day = np.concatenate([w.samples[:HOP] for w in audio_file(source)])
     write_wav(source, np.concatenate([day, dog * 0.02]))  # too faint for a bout
-    exact = run(config, audio_file(source, start=1000), classify, calibrate=calibrate)
+    exact = run(
+        config,
+        audio_file(source, start=1000),
+        lambda window, floors: classify(window),  # without them
+        calibrate=calibrate,
+    )
 
     calls = []
 
@@ -245,7 +251,7 @@ def scripted(*scores):
         Window(1000 + i * 0.5, np.full(WINDOW, 0.01, np.float32)) for i in range(len(scores))
     ]
     results = iter([Result(s.get("barking", 0), "", {"howling": s["howling"]}) for s in scores])
-    return windows, lambda _: next(results)
+    return windows, lambda *_: next(results)
 
 
 def test_two_sounds_at_once_are_two_bouts(config):
@@ -332,6 +338,16 @@ def test_save_clips_writes_one_playable_clip_per_bout(tmp_path, config, classify
     assert max(classify(w.samples).score for w in audio_file(clips[0])) >= 0.4
 
 
+def test_calibration_keeps_scores_that_are_too_low_for_a_bark(tmp_path, config, classify):
+    # The classifier may leave out what doesn't matter. While calibrating, less is left out.
+    config.detection.threshold = config.detection.release = 0.9
+    source = day_with_a_dog(tmp_path)
+    stored = run(config, audio_file(source), classify, calibrate=True).calibration()
+    exact = [classify(window.samples).score for window in audio_file(source)]
+    assert [row[2] for row in stored] == [score for score in exact if score >= 0.05]
+    assert min(row[2] for row in stored) < config.detection.release
+
+
 def test_calibration_rows_only_when_asked(tmp_path, config, classify):
     source = day_with_a_dog(tmp_path)
     assert run(config, audio_file(source), classify).calibration() == []
@@ -355,7 +371,7 @@ def test_bout_survives_a_crash(config, classify):
 def test_gap_in_listening_starts_a_new_session(config):
     hiss = np.full(WINDOW, 0.01, np.float32)
     times = [0, 0.5, 1, 500, 500.5]
-    store = run(config, [Window(t, hiss) for t in times], lambda _: Result(0, "Silence"))
+    store = run(config, [Window(t, hiss) for t in times], lambda *_: Result(0, "Silence"))
     assert store.db.execute("SELECT COUNT(*) FROM sessions").fetchone() == (2,)
     assert store.listened(0, 1000) == pytest.approx(1.975 + 1.475)
 
@@ -429,7 +445,7 @@ def test_muted_microphone_is_not_listening(config):
             level = 0.0 if 100 <= i < 300 else 0.01
             yield Window(i * 0.5, np.full(WINDOW, level, np.float32))
 
-    store = run(config, windows(), lambda _: Result(0, "Silence"))
+    store = run(config, windows(), lambda *_: Result(0, "Silence"))
     assert store.listened(0, 1000) == pytest.approx(100, abs=2)
 
 
@@ -442,7 +458,7 @@ def test_clock_set_back_while_muted(config):
         for i in range(200):
             yield Window(1470 + i * 0.5, np.zeros(WINDOW, np.float32))
 
-    store = run(config, windows(), lambda _: Result(0, "Silence"))
+    store = run(config, windows(), lambda *_: Result(0, "Silence"))
     assert store.listened(0, 10_000) == pytest.approx(70, abs=2)
 
 

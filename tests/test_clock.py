@@ -45,7 +45,7 @@ def start_service(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(cli, "download_model", lambda: None)
-    monkeypatch.setattr(cli, "Classifier", lambda **_: lambda samples: Result(0.9, "Dog"))
+    monkeypatch.setattr(cli, "Classifier", lambda **_: lambda samples, floors: Result(0.9, "Dog"))
     monkeypatch.setattr(signal, "signal", lambda *_: None)
     (command,) = [x for x in SERVICE.read_text().splitlines() if x.startswith("ExecStart=")]
 

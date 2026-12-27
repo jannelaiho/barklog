@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -81,7 +81,7 @@ def floors(config: Config, calibrate: bool = False) -> dict[str, float]:
 
 def listen(
     windows: Iterable[Window],
-    classify: Callable[[np.ndarray], Result],
+    classify: Callable[[np.ndarray, Mapping[str, float]], Result],
     config: Config,
     store: Store,
     notifier: Notifier,
@@ -90,6 +90,7 @@ def listen(
     """Run until the source ends or raises. Bouts are stored as they grow,
     so a crash keeps them. A power cut can lose the last half minute or so."""
     trackers = Trackers(config)
+    lowest = floors(config, calibrate)
     if calibrate and not store.start_calibration(SCORING):
         log.warning(
             "calibration data from another version of barklog is still stored. It scored sounds "
@@ -157,7 +158,7 @@ def listen(
                 store.touch_session(session, window.end)
                 last_saved = window.end
 
-            result = classify(window.samples)
+            result = classify(window.samples, lowest)
             if clips:
                 clips.feed(window)
             if calibrate and result.score >= CALIBRATION_FLOOR:
