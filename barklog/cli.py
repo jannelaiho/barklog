@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import signal
@@ -56,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("download-model", help="fetch the YAMNet model (4 MB)")
 
     args = parser.parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # Not every encoding knows "×". A "?" in its place beats no answer at all.
+        sys.stdout.reconfigure(errors="replace")
     try:
         config = configuration.load(args.config)
         return COMMANDS[args.command](args, config) or 0
@@ -141,7 +145,8 @@ def cmd_analyze(args, config: Config) -> None:
     classify = Classifier()
     tracker = BoutTracker(config.detection)
     bouts, best, length = [], 0.0, 0.0
-    windows = audio_file(args.file)
+    losses: list[bool] = []
+    windows = audio_file(args.file, on_loss=lambda: losses.append(True))
     for window in windows:
         score = classify(window.samples).score
         best, length = max(best, score), window.end
@@ -151,7 +156,11 @@ def cmd_analyze(args, config: Config) -> None:
     bouts += [c.bout for c in tracker.finish()]
     # Without a start time, "at 1:02:04" alone would read as a time of day.
     suffix = " into the recording" if args.started is None else ""
-    print(recording_sentence(bouts, lambda start: position(start, args.started) + suffix))
+    print(
+        recording_sentence(
+            bouts, lambda start: position(start, args.started) + suffix, lost=bool(losses)
+        )
+    )
     print(
         f"{plural(len(bouts), 'bout')} in {span(length)}, highest score {best:.2f} "
         f"(needs {config.detection.threshold:.2f} in "

@@ -39,8 +39,8 @@ barklog analyze recording.m4a --started 08:30
 ```
 
 The first line sums it up: "Barked 3×, longest 4 min at 13:20, quiet otherwise." It is only about
-the recording, not the rest of the day. Every bout follows below it. Without `--started`, times
-count from the start of the recording.
+the recording, not the rest of the day, and it says so if part of the recording is lost. Every bout
+follows below it. Without `--started`, times count from the start of the recording.
 
 On a Mac, allow the terminal to use the microphone when asked, and use
 `caffeinate -i barklog run` to keep it awake with the lid open.

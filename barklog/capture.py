@@ -9,7 +9,7 @@ import threading
 import time
 import wave
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -152,16 +152,19 @@ def list_devices() -> str:
     return "\n".join(rows) or "No microphones found."
 
 
-def audio_file(path: Path, start: float = 0.0) -> Iterator[Window]:
+def audio_file(
+    path: Path, start: float = 0.0, on_loss: Callable[[], object] = lambda: None
+) -> Iterator[Window]:
     """Yield windows from a recording of any length, holding only a moment of it in memory.
 
     Anything but 16 kHz mono WAV needs ffmpeg, and so does a WAV with an unfinished header.
     A file without audio raises CaptureError. So does one that turns out to be unreadable
-    halfway, after the windows before that point.
+    halfway, after the windows before that point. If audio is known to be missing, `on_loss` is
+    called before the windows end.
     """
     buffer = np.zeros(0, np.float32)
     offset = 0
-    for block in _read(path):
+    for block in _read(path, on_loss):
         buffer = np.concatenate([buffer, block])
         while len(buffer) >= WINDOW:
             yield Window(start + offset / SAMPLE_RATE, buffer[:WINDOW])
@@ -175,7 +178,7 @@ def audio_file(path: Path, start: float = 0.0) -> Iterator[Window]:
         yield Window(start + offset / SAMPLE_RATE, padded)
 
 
-def _read(path: Path) -> Iterator[np.ndarray]:
+def _read(path: Path, on_loss: Callable[[], object]) -> Iterator[np.ndarray]:
     """Yield the samples in blocks of at most BLOCK."""
     if not path.is_file():
         raise CaptureError(f"no such file: {path}")
@@ -196,11 +199,11 @@ def _read(path: Path) -> Iterator[np.ndarray]:
                         path,
                     )
                 elif (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
-                    yield from _wav(w, path)
+                    yield from _wav(w, path, on_loss)
                     return
     except OSError as e:
         raise CaptureError(f"cannot read {path}: {e.strerror}") from e
-    yield from _ffmpeg(path)
+    yield from _ffmpeg(path, on_loss)
 
 
 def _only_chunks(f: BinaryIO) -> bool:
@@ -219,7 +222,7 @@ def _only_chunks(f: BinaryIO) -> bool:
     return at - end in (0, 1)
 
 
-def _wav(w: wave.Wave_read, path: Path) -> Iterator[np.ndarray]:
+def _wav(w: wave.Wave_read, path: Path, on_loss: Callable[[], object]) -> Iterator[np.ndarray]:
     missing = w.getnframes()
     # Programs that can't go back to fill in the length write one near these limits.
     unknown = any(abs(2 * missing - limit) <= 65536 for limit in (2**31, 2**32))
@@ -235,12 +238,13 @@ def _wav(w: wave.Wave_read, path: Path) -> Iterator[np.ndarray]:
         missing -= len(samples)
         yield samples.astype(np.float32) / 32768
     if missing > 0 and not unknown:
+        on_loss()
         log.warning(
             "%s is cut short: %.0f s of what it should hold is missing", path, missing / SAMPLE_RATE
         )
 
 
-def _ffmpeg(path: Path) -> Iterator[np.ndarray]:
+def _ffmpeg(path: Path, on_loss: Callable[[], object]) -> Iterator[np.ndarray]:
     command = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path.absolute())]
     command += ["-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"]
     try:
@@ -268,6 +272,7 @@ def _ffmpeg(path: Path) -> Iterator[np.ndarray]:
     if code:
         raise CaptureError(f"cannot read {path}: {message or f'ffmpeg failed with code {code}'}")
     if message:
+        on_loss()
         # ffmpeg drops what it can't decode, and its raw output has no timestamps. Its filter that
         # fills such gaps with silence takes gigabytes of memory for a long one.
         log.warning(

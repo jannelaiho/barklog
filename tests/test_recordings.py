@@ -1,5 +1,6 @@
 """Recordings of any length. No sound model and no real ffmpeg needed."""
 
+import io
 import sys
 import threading
 import tracemalloc
@@ -131,6 +132,41 @@ def test_one_sentence_sums_up_the_recording(tmp_path, capsys, loud_is_a_bark, st
     sentence, _, _, longest = capsys.readouterr().out.splitlines()
     length = " ".join(longest.split()[2:4])
     assert sentence == f"Barked 2×, longest {length} at {at}, quiet otherwise."
+
+
+@pytest.mark.parametrize(
+    ("barks", "expected"),
+    [
+        ((), "Quiet in what could be read, but part of the recording is lost."),
+        ((90 * SAMPLE_RATE,), " at 08:31, but part of the recording is lost."),
+    ],
+)
+def test_a_recording_cut_short_is_not_called_quiet(
+    tmp_path, capsys, loud_is_a_bark, barks, expected
+):
+    path = recording_with_barks(tmp_path / "cut.wav", 12 * BLOCK, *barks)
+    path.write_bytes(path.read_bytes()[: 44 + 2 * 10 * BLOCK])
+    assert cli.main(["analyze", str(path), "--started", "08:30"]) == 0
+    sentence = capsys.readouterr().out.splitlines()[0]
+    assert sentence.endswith(expected) and "quiet otherwise" not in sentence
+
+
+def test_a_damaged_phone_recording_is_not_called_quiet(ffmpeg, capsys, loud_is_a_bark):
+    recording = ffmpeg(
+        "print('bad frame', file=sys.stderr); sys.stdout.buffer.write(bytes(4 * 160_000))"
+    )
+    assert cli.main(["analyze", str(recording)]) == 0
+    sentence = capsys.readouterr().out.splitlines()[0]
+    assert sentence == "Quiet in what could be read, but part of the recording is lost."
+
+
+def test_output_in_an_encoding_without_the_times_sign(tmp_path, monkeypatch, loud_is_a_bark):
+    path = recording_with_barks(tmp_path / "day.wav", 9 * BLOCK, 0, 6 * BLOCK)
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+    monkeypatch.setattr("sys.stdout", out)
+    assert cli.main(["analyze", str(path)]) == 0
+    out.flush()
+    assert out.buffer.getvalue().startswith(b"Barked 2?, longest ")
 
 
 def test_a_single_bark_in_a_recording(tmp_path, capsys, loud_is_a_bark):

@@ -60,11 +60,14 @@ def sentence(bouts: list[Bout], listened: float, gap: float, so_far: bool) -> st
     return f"{barked(bouts, clock)}, {f'but {missed}' if missed else 'quiet otherwise'}."
 
 
-def recording_sentence(bouts: list[Bout], when: Callable[[float], str]) -> str:
+def recording_sentence(bouts: list[Bout], when: Callable[[float], str], lost: bool) -> str:
     """About a recording only: nothing is known about the rest of the day."""
     if not bouts:
+        if lost:
+            return "Quiet in what could be read, but part of the recording is lost."
         return "Quiet for the whole recording."
-    return f"{barked(bouts, when)}, quiet otherwise."
+    rest = "but part of the recording is lost" if lost else "quiet otherwise"
+    return f"{barked(bouts, when)}, {rest}."
 
 
 def barked(bouts: list[Bout], when: Callable[[float], str]) -> str:
