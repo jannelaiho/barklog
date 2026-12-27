@@ -508,10 +508,13 @@ def test_a_damaged_timestamp_past_the_end_is_not_believed(ffmpeg, caplog):
     assert "timestamps" in caplog.text and "is lost" not in caplog.text
 
 
-def test_one_damaged_timestamp_does_not_move_the_rest(ffmpeg, capsys, caplog, loud_is_a_bark):
+@pytest.mark.parametrize("cluster", [5, 20])
+def test_one_damaged_timestamp_does_not_move_the_rest(
+    ffmpeg, capsys, caplog, loud_is_a_bark, cluster
+):
     code = bark_after(
-        "lasts(600); audio(bytes(4 * 960_000)); skip(300); audio(bytes(4 * 80_000)); skip(-300)\n"
-        "audio(bytes(4 * 56 * 16_000))"
+        f"lasts(600); audio(bytes(4 * 960_000)); skip(300); audio(bytes(4 * {cluster} * 16_000))\n"
+        f"skip(-300); audio(bytes(4 * {61 - cluster} * 16_000))"
     )
     recording = ffmpeg(code + "audio(bytes(4 * (478 * 16_000 + 8_000)))")
     assert cli.main(["analyze", str(recording), "--started", "08:30"]) == 0
@@ -543,17 +546,21 @@ def test_a_gap_in_the_second_of_two_joined_files_is_noticed(ffmpeg, caplog):
     assert losses and windows[-1].end > 71 and "wrong time" in caplog.text
 
 
-def test_many_short_gaps_add_up(ffmpeg):
+@pytest.mark.parametrize(("sound", "gap"), [(38_400, 0.6), (12_800, 0.085), (1_280, 0.02)])
+def test_many_short_gaps_add_up(ffmpeg, sound, gap):
     losses = []
-    recording = ffmpeg("lasts(33)\nfor _ in range(11): audio(bytes(4 * 38_400)); skip(0.6)")
+    times = int(33 / (sound / 16_000 + gap))
+    recording = ffmpeg(
+        f"lasts(33)\nfor _ in range({times}): audio(bytes(4 * {sound})); skip({gap})"
+    )
     list(audio_file(recording, on_loss=lambda: losses.append(1)))
     assert losses
 
 
 def test_slow_drift_is_no_loss(ffmpeg, caplog):
-    code = "lasts(202)\nfor _ in range(200): audio(bytes(4 * 16_000)); skip(0.01)"
+    code = "lasts(601)\nfor _ in range(300): audio(bytes(4 * 32_000)); skip(0.004)"
     windows = list(audio_file(ffmpeg(code)))
-    assert windows[-1].end > 201.4 and not caplog.text
+    assert windows[-1].end > 600.5 and not caplog.text
 
 
 def test_a_video_with_less_sound_than_picture_has_lost_nothing(ffmpeg, caplog):
@@ -562,7 +569,7 @@ def test_a_video_with_less_sound_than_picture_has_lost_nothing(ffmpeg, caplog):
     code = f"lasts(23); {video}skip(3); audio(bytes(4 * 160_000))"
     windows = list(audio_file(ffmpeg(code), on_loss=lambda: losses.append(1)))
     assert windows[0].start == 3 and not losses
-    assert "does not say how long its sound" in caplog.text
+    assert "not clear how long" in caplog.text
 
 
 def test_a_cover_picture_does_not_hide_a_loss(ffmpeg):
@@ -616,7 +623,7 @@ def test_a_length_that_is_no_promise_only_gives_a_hint(
 ):
     assert cli.main(["analyze", str(ffmpeg(f"{header}; audio(bytes(4 * 160_000))"))]) == 0
     assert capsys.readouterr().out.startswith("Quiet for the whole recording.")
-    assert "does not say how long its sound should be" in caplog.text
+    assert "not clear how long" in caplog.text
 
 
 @pytest.mark.parametrize("mark", [0, 4])
@@ -625,7 +632,7 @@ def test_ogg_without_its_end_gives_a_hint(ffmpeg, caplog, mark):
     page = b"OggS\0%c" + bytes(300)
     recording.write_bytes(page % 2 + 300 * (page % 0) + page % mark)
     list(audio_file(recording))
-    assert ("does not say how long" in caplog.text) == (mark == 0)
+    assert ("not clear how long" in caplog.text) == (mark == 0)
 
 
 def test_a_title_can_not_pass_for_damage_or_a_length(ffmpeg, caplog):
@@ -668,7 +675,7 @@ def test_cut_files_with_the_real_ffmpeg(tmp_path, caplog, name):
     assert not losses and not caplog.text
     path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
     list(audio_file(path, on_loss=lambda: losses.append(1)))
-    assert losses or "does not say how long" in caplog.text
+    assert losses or "not clear how long" in caplog.text
 
 
 def test_damage_next_to_a_wrong_timestamp_leaves_the_times_in_doubt(ffmpeg, caplog):

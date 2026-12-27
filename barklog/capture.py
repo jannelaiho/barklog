@@ -26,6 +26,7 @@ STALL_SECONDS = 10
 SILENCE_WARNING_SECONDS = 30
 BLOCK = 10 * SAMPLE_RATE  # how much of a file is read at a time
 TOLERANCE = 1.0  # seconds a recording may differ from its stated length without being damaged
+LOOKAHEAD = 30 * SAMPLE_RATE  # how much sound has to confirm a jump in the timestamps
 
 
 class CaptureError(Exception):
@@ -375,8 +376,8 @@ def _ffmpeg(
         log.warning("the timestamps in %s are damaged, so barks may show a wrong time", path)
     elif endless is not None and (endless or not complete):
         log.warning(
-            "%s does not say how long its sound should be. If part is missing, nothing shows "
-            "that, so check that the length is right.",
+            "it is not clear how long the sound in %s should be. If part is missing, nothing "
+            "shows that, so check that the length is right.",
             path,
         )
 
@@ -429,18 +430,25 @@ class _Timeline:
 
     Lost sound shows as timestamps that run ahead of the sound counted so far, and stay ahead. After
     a late packet or a damaged timestamp the count catches up instead: ffmpeg never goes back, it
-    repeats the highest time. So each packet waits until BLOCK more samples show which it is.
+    repeats the highest time. So each packet waits until LOOKAHEAD more samples show which it is.
     """
 
     def __init__(self, messages: _Messages) -> None:
         self._messages = messages
         self.end = 0  # in samples
         self.lead = 0.0  # seconds before the first sound
-        self.lost = 0.0  # seconds in gaps after that
+        self._gaps = 0.0  # seconds in gaps after that
+        self._tiny = 0.0  # seconds in steps so short that each could also be a drifting clock
         self.contradicts = False  # some timestamps can't be right
         self._ahead = 0  # how far the timestamps are known to be ahead of the count, in samples
         self._waiting: deque[tuple[int, bytes]] = deque()  # how far each one is, and its sound
         self._queued = 0  # samples in there
+
+    @property
+    def lost(self) -> float:
+        # No clock is off by half a percent, so more than that is sound that is missing.
+        drift = self._tiny < 0.005 * self.end / SAMPLE_RATE
+        return self._gaps + (0 if drift else self._tiny)
 
     def blocks(self, packets: Iterable[tuple[float, bytes]]) -> Iterator[Block]:
         parts: list[bytes] = []
@@ -467,7 +475,7 @@ class _Timeline:
             self._waiting.append((round(seconds * SAMPLE_RATE) - count, data))
             count += len(data) // 4
             self._queued += len(data) // 4
-            while self._queued > BLOCK:
+            while self._queued > LOOKAHEAD:
                 yield self._next()
         while self._waiting:
             yield self._next()
@@ -494,8 +502,10 @@ class _Timeline:
         self._ahead += gap
         if not self.end:
             self.lead = gap / SAMPLE_RATE
-        elif gap > SAMPLE_RATE // 10:  # less than that can be a clock that drifts
-            self.lost += gap / SAMPLE_RATE
+        elif gap > SAMPLE_RATE // 10:
+            self._gaps += gap / SAMPLE_RATE
+        else:
+            self._tiny += gap / SAMPLE_RATE
 
     def _past_the_end(self, gap: int) -> bool:
         # ffmpeg says the length before it sends any audio, but the other thread may lag.
