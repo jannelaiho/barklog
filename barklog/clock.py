@@ -33,7 +33,7 @@ def wait_until_set() -> None:
             reminded = now
             log.warning(
                 "STILL NOT LISTENING after %.0f h: the time has not been fetched. "
-                "Is the network connected, does it let NTP through, and is NTP active in `timedatectl`?",
+                "Is the network connected, does it let NTP through and is NTP on in `timedatectl`?",
                 (now - began) / 3600,
             )
     log.info("the clock is set")
