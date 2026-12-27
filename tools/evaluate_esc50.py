@@ -35,8 +35,8 @@ def load(item: tuple[str, Path]) -> np.ndarray:
     return np.pad(clip, WINDOW)
 
 
-def main(root: Path) -> None:
-    classify = Classifier(download_model())
+def sounds(root: Path) -> tuple[dict[str, list[np.ndarray]], list[str]]:
+    """The clips of each test, and what each of the sounds in "false alarms" is."""
     dogs, others = [], []
     with open(root / "meta" / "esc50.csv") as f:
         listed = [(r["category"], root / "audio" / r["filename"]) for r in csv.DictReader(f)]
@@ -52,14 +52,6 @@ def main(root: Path) -> None:
         for (category, _), clip in zip(listed, pool.map(load, listed), strict=True):
             (dogs if category == "dog" else others).append((category, clip))
     print(f"{len(dogs)} dog clips, {len(others)} other clips\n")
-
-    def listen(clip):
-        rows = []
-        for s in range(0, len(clip) - WINDOW + 1, HOP):
-            result = classify(clip[s : s + WINDOW])
-            at = s / SAMPLE_RATE
-            rows.append((at, at + WINDOW / SAMPLE_RATE, result.score, result.top_label))
-        return rows
 
     tests = {"false alarms": [clip for _, clip in others]}
     tests["dogs found, as recorded"] = [clip for _, clip in dogs]
@@ -82,6 +74,21 @@ def main(root: Path) -> None:
                 gain = loudness(dog) / loudness(noise) * 10 ** (-snr / 20)
                 mixed.append(dog + noise * gain)
             tests[f"  {name} -{snr} dB"] = mixed
+    return tests, [category for category, _ in others]
+
+
+def main(root: Path) -> None:
+    classify = Classifier(download_model())
+    tests, others = sounds(root)
+
+    def listen(clip):
+        rows = []
+        for s in range(0, len(clip) - WINDOW + 1, HOP):
+            result = classify(clip[s : s + WINDOW])
+            at = s / SAMPLE_RATE
+            rows.append((at, at + WINDOW / SAMPLE_RATE, result.score, result.top_label))
+        return rows
+
     heard = {name: [listen(clip) for clip in clips] for name, clips in tests.items()}
 
     for min_windows in MIN_WINDOWS:
@@ -94,7 +101,7 @@ def main(root: Path) -> None:
     default = Detection()
     false = Counter(
         category
-        for (category, _), rows in zip(others, heard["false alarms"], strict=True)
+        for category, rows in zip(others, heard["false alarms"], strict=True)
         if barks(rows, default.threshold, default.min_windows)
     )
     print(f"false alarms at the defaults, {default.threshold}:", dict(false))

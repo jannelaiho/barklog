@@ -89,3 +89,6 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   message mentions them. `learn-dog` checks itself on recordings kept aside, and saves nothing if it gets
   less than two thirds of either dog right. It was built before there were recordings from a real home,
   on public ones. The numbers are in [tuning](tuning.md).
+- 2026-12-27: an ESP32-S3 board can run the network barklog already uses, so no smaller model is trained
+  for it. The trial was on a computer. Firmware waits until somebody has timed the model on a real
+  board, because that decides how often it can listen. The numbers are in [esp32](esp32.md).
