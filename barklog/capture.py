@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -154,8 +155,9 @@ def list_devices() -> str:
 def audio_file(path: Path, start: float = 0.0) -> Iterator[Window]:
     """Yield windows from a recording of any length, holding only a moment of it in memory.
 
-    Anything but 16 kHz mono WAV needs ffmpeg. A file that turns out to be unreadable halfway
-    raises CaptureError after the windows before that point.
+    Anything but 16 kHz mono WAV needs ffmpeg, and so does a WAV with an unfinished header.
+    A file without audio raises CaptureError. So does one that turns out to be unreadable
+    halfway, after the windows before that point.
     """
     buffer = np.zeros(0, np.float32)
     offset = 0
@@ -165,6 +167,8 @@ def audio_file(path: Path, start: float = 0.0) -> Iterator[Window]:
             yield Window(start + offset / SAMPLE_RATE, buffer[:WINDOW])
             buffer = buffer[HOP:]
             offset += HOP
+    if offset == 0 and len(buffer) == 0:
+        raise CaptureError(f"{path} holds no audio")
     # What is left overlaps the last window. Pad it if it also holds something new.
     if offset == 0 or len(buffer) > WINDOW - HOP:
         padded = np.pad(buffer, (0, WINDOW - len(buffer)))
@@ -176,17 +180,43 @@ def _read(path: Path) -> Iterator[np.ndarray]:
     if not path.is_file():
         raise CaptureError(f"no such file: {path}")
     try:
-        w = wave.open(str(path), "rb")
-    except (wave.Error, EOFError):
-        pass  # not a WAV that Python can read, ffmpeg may know it
+        with path.open("rb") as f:
+            try:
+                w = wave.open(f)
+            except (wave.Error, EOFError):
+                pass  # not a WAV that Python can read, ffmpeg may know it
+            else:
+                if w.getnframes() == 0:
+                    # wave.open stops where the audio should begin.
+                    if _only_chunks(f):
+                        return
+                    log.warning(
+                        "%s says it is empty but is not. The recorder may have stopped "
+                        "without finishing it. Checking all that is there.",
+                        path,
+                    )
+                elif (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
+                    yield from _wav(w, path)
+                    return
     except OSError as e:
         raise CaptureError(f"cannot read {path}: {e.strerror}") from e
-    else:
-        with w:
-            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
-                yield from _wav(w, path)
-                return
     yield from _ffmpeg(path)
+
+
+def _only_chunks(f: BinaryIO) -> bool:
+    """Whether the rest of a WAV is nothing but well-formed chunks, such as a title, or nothing."""
+    at = f.tell()
+    end = f.seek(0, 2)
+    while at < end:
+        f.seek(at)
+        name, size = f.read(4), f.read(4)
+        # Without the check of the name, digital silence would pass for a row of empty chunks.
+        if len(size) < 4 or not (name.isascii() and name.decode("ascii").isprintable()):
+            return False
+        length = int.from_bytes(size, "little")
+        at += 8 + length + length % 2
+    # Some programs leave out the padding after a last chunk of odd length.
+    return at - end in (0, 1)
 
 
 def _wav(w: wave.Wave_read, path: Path) -> Iterator[np.ndarray]:

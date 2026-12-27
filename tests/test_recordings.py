@@ -71,7 +71,7 @@ def expected_windows(samples):
 
 @pytest.mark.parametrize(
     "length",
-    [0, 1, HOP, WINDOW - 1, WINDOW, WINDOW + 1, WINDOW + HOP, BLOCK, BLOCK + 1, 2 * BLOCK + 12_345],
+    [1, HOP, WINDOW - 1, WINDOW, WINDOW + 1, WINDOW + HOP, BLOCK, BLOCK + 1, 2 * BLOCK + 12_345],
 )
 def test_no_sample_is_lost_or_moved_between_blocks(tmp_path, ffmpeg, length):
     samples = noise(length)
@@ -173,6 +173,47 @@ def test_wav_cut_short_in_the_middle_of_a_sample(tmp_path, caplog):
     path.write_bytes(path.read_bytes()[: 44 + 2 * WINDOW + 1])
     assert len(list(audio_file(path))) == 1
     assert "cut short: 5 s" in caplog.text
+
+
+def wav_that_says_it_is_empty(path, rest):
+    write_wav(path, noise(0))
+    path.write_bytes(path.read_bytes() + rest)
+    return path
+
+
+# Silence looks like a row of empty chunks without a name.
+@pytest.mark.parametrize("start", [b"", bytes(8000)])
+def test_wav_with_length_0_in_the_header_is_read_in_full(tmp_path, ffmpeg, caplog, start):
+    # The stand-in reads like the real ffmpeg here: all that follows the 44 bytes of header.
+    ffmpeg(
+        "import array\n"
+        "pcm = array.array('h', open(sys.argv[sys.argv.index('-i') + 1], 'rb').read()[44:])\n"
+        "array.array('f', (s / 32768 for s in pcm)).tofile(sys.stdout.buffer)"
+    )
+    write_wav(tmp_path / "right.wav", noise(WINDOW + 3 * HOP))
+    pcm = start + (tmp_path / "right.wav").read_bytes()[44:]
+    path = wav_that_says_it_is_empty(tmp_path / "lost_power.wav", pcm)
+
+    samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+    windows = [w.samples for w in audio_file(path)]
+    np.testing.assert_array_equal(windows, expected_windows(samples))
+    assert "says it is empty but is not" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "rest", [b"", b"LIST\x04\0\0\0INFO", b"note\x03\0\0\0abc\0id3 \x01\0\0\0x"]
+)
+def test_wav_without_audio_says_so(tmp_path, monkeypatch, capsys, loud_is_a_bark, rest):
+    monkeypatch.setenv("PATH", str(tmp_path))  # no ffmpeg needed
+    path = wav_that_says_it_is_empty(tmp_path / "empty.wav", rest)
+    assert cli.main(["analyze", str(path)]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "holds no audio" in err
+
+
+def test_no_audio_from_ffmpeg_says_so(ffmpeg):
+    with pytest.raises(CaptureError, match="holds no audio"):
+        next(audio_file(ffmpeg("")))
 
 
 @pytest.mark.parametrize("size", [0xFFFFFFFF, 0x80000000, 0x7FFFFFFF, 0x7FFFF000])
