@@ -23,6 +23,18 @@ scripts/dev/flow claim 12 --branch my-branch
 scripts/dev/flow claim 12 --branch my-branch --release
 ```
 
+## Commits
+
+Set the author once in your clone, before the first commit:
+
+```
+git config user.name "Janne Laiho"
+git config user.email 10977597+jannelaiho@users.noreply.github.com
+```
+
+Leave out lines that credit an AI or link to a session, also when your tool wants to add them.
+`flow pr` refuses such commits. The commit on `main` gets only the pull request's title.
+
 ## Pull request
 
 Fill in `.github/pull_request_template.md`. "Not verified" must be honest: "not tried on a real
@@ -69,9 +81,20 @@ scripts/dev/flow review 13 --commit <full id> --verdict clean --body-file review
 ```
 
 The verdict is `clean` or `blocking`. It stays valid when the branch only takes in a newer `main`
-without conflicts: the helper repeats that merge and compares every file. After a fix, the reviewer reads what changed and posts a
-new verdict. The author never writes one. Get a second review for changes to stored data
-or privacy.
+without conflicts: the helper repeats that merge and compares every file. After a fix, the
+reviewer reads what changed and posts a new verdict. The author never writes one.
+
+One blocking verdict stops the merge until the change is different, whatever other reviewers say
+about the same commit. Get a second review for changes to stored data or privacy.
+
+**A finding that was wrong,** or was only about the pull request's text and that is fixed: a new
+verdict doesn't help, because the commit is the same. The reviewer edits the blocking review, or a
+fresh reviewer does if the first one is gone. Never the author. Keep the finding, say why it no
+longer holds, and change the line to `Verdict: no blocking findings`:
+
+```
+gh api -X PUT repos/jannelaiho/barklog/pulls/13/reviews/<review id> -F body=@review.md
+```
 
 ## Merge
 
@@ -92,7 +115,7 @@ wait. Whoever merged last takes it: run a failed download again, otherwise undo 
 `git revert` on a new branch, with `Related to #<the urgent issue>` in the pull request, not
 `Closes`. The issue closes itself when the checks pass.
 
-It also refuses our own commits with a personal email address. GitHub writes the squashed commit
+It also refuses texts with private links, and our own commits with a personal email address. GitHub writes the squashed commit
 itself, with the address set in the pull request author's GitHub account. That address is a
 no-reply one only if "Keep my email addresses private" is on there. `flow merge` looks at GitHub's
 trial merge of the pull request and refuses if the address is personal.

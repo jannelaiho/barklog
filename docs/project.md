@@ -21,8 +21,9 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
 
 ## Decisions
 
-- **Commits:** the author is Claude, `noreply@anthropic.com`. Merge commits carry the owner's
-  no-reply GitHub address. No personal address, ever.
+- **Commits:** the author is the owner, with their no-reply GitHub address. No personal address,
+  ever, and nothing about AI. Commits from before 2026-12-27 stay as they are.
+- **Links:** none to agent sessions, chats or projects, anywhere in this repository.
 - **Licence:** MIT.
 - **Repository:** public. `main` is protected, with no exceptions.
 - **Merging:** agents merge their own pull requests when `scripts/dev/flow merge` allows it.
@@ -33,6 +34,7 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   checks for one. Getting the second is up to the author.
 - **Models:** the strongest for design, hard faults and reviews, a cheaper one for searches and
   simple edits.
+- **Backlog:** when out of work, agents take the next issue in the order of issue 20, without asking.
 - **Costs:** none without the owner's yes.
 
 ## Later decisions

@@ -38,7 +38,7 @@ This file loads on every call. Keep it short and put details in the docs below.
 - Ask only what you can't find out. When mostly sure, decide and say so afterwards. Ask first about
   what can't be undone, costs money, reaches other people, changes CI, release or permission
   settings, or changes the goal.
-- When only the owner can do a step, offer "Done", "Skip" and "Other", with exact steps and links.
+- When only the owner can do a step, offer "Done", "Leave it" and "Other", with exact steps and links.
 - Ask the moment you need the owner, with a notification if your tool can send one, also when they
   are away. Never save a question for a summary, the end of the task or other questions. If you
   can't reach them yourself, pass it on at once. Send what doesn't need them silently.
@@ -54,8 +54,10 @@ This file loads on every call. Keep it short and put details in the docs below.
 - Publish a release or package without the owner's yes. One yes covers one release.
 - Read, print or commit secrets, private recordings or the owner's personal details.
 - Put anything private in a commit, issue, pull request or review. This repository is public.
+  Links to agent sessions, chats and projects are private too.
 - Run code from an outside pull request before reading its whole diff.
-- Commit with a personal email address. Use `noreply@anthropic.com`.
+- Commit with a personal email address, as an AI, or with a line that credits one. This also goes
+  for tools that add such lines by themselves. `docs/agent-pull-requests.md` has the author to set.
 - Send personal details to an outside service.
 - Rewrite published history, or stop processes you didn't start.
 - Add a cost, or a dependency, model or recording without a suitable licence.
