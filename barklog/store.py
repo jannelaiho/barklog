@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 from .events import BARKING, Bout
@@ -54,6 +55,11 @@ class StoreError(RuntimeError):
 
 
 class Store:
+    """The methods about calibration that write must not be called inside an open transaction: each
+    needs its own, and SQLite has only one at a time."""
+
+    PATIENCE = 5.0  # seconds to wait for other programs, like SQLite's own by default
+
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch(mode=0o600)
@@ -218,10 +224,13 @@ class Store:
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("DELETE FROM calibration")
             self.db.execute("DELETE FROM calibration_scoring")
-        # The write-ahead file may still hold the rows, and cannot be emptied mid-read.
-        busy = self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
-        if busy:
-            raise StoreError(
-                "traces of the calibration data remain on disk, because another program is "
-                "reading the database. Close it and run this again."
-            )
+        # The write-ahead file may still hold the rows, and cannot be emptied while another program
+        # is in the middle of something. A logger is only ever for a moment, so try for a while.
+        give_up = time.monotonic() + self.PATIENCE
+        while self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            if time.monotonic() >= give_up:
+                raise StoreError(
+                    "the calibration data is deleted, but traces of it may remain on disk, because "
+                    "another program is using the database. Close it and run this again."
+                )
+            time.sleep(0.02)

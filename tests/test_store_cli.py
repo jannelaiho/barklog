@@ -1,6 +1,7 @@
 import sqlite3
 import stat
 import sys
+import threading
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -307,7 +308,7 @@ def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
     store = Store(path)
     config = configuration.Config()
     with caplog.at_level("WARNING"):
-        listen([], lambda _: None, config, store, Notifier(config), calibrate=True)
+        listen([], lambda *_: None, config, store, Notifier(config), calibrate=True)
     assert "calibration --clear" in caplog.text
     store.add_calibration(2000, 2001, 0.5, "Bark")
     cli.main(["calibration"])
@@ -330,7 +331,7 @@ def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
     assert store.calibration_scoring() is None
 
 
-def test_clear_calibration_admits_when_traces_remain(home, capsys):
+def test_clear_calibration_admits_when_traces_remain(home, capsys, monkeypatch):
     path = configuration.Config().database
     store = Store(path)
     store.add_calibration(1000, 1001, 0.8, "SecretLabel")
@@ -338,12 +339,29 @@ def test_clear_calibration_admits_when_traces_remain(home, capsys):
     reader.execute("BEGIN")
     reader.execute("SELECT * FROM calibration").fetchall()
 
+    monkeypatch.setattr(Store, "PATIENCE", 0.1)
     store.db.execute("PRAGMA busy_timeout = 50")
-    with pytest.raises(StoreError, match="traces"):
+    with pytest.raises(StoreError, match="is deleted, but traces"):
         store.clear_calibration()
+    assert store.calibration() == []
     reader.close()
 
     assert cli.main(["calibration", "--clear"]) == 0
     assert "deleted" in capsys.readouterr().out
     files = path.parent.glob("barklog.db*")
     assert all(b"SecretLabel" not in f.read_bytes() for f in files)
+
+
+def test_clear_calibration_waits_for_a_program_that_is_soon_done(home):
+    store = Store(home / "log.db")
+    store.add_calibration(1000, 1001, 0.8, "SecretLabel")
+    store.db.execute("PRAGMA busy_timeout = 0")  # SQLite's own wait doesn't help against a logger
+    reader = sqlite3.connect(home / "log.db", isolation_level=None, check_same_thread=False)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM calibration").fetchall()
+    done = threading.Timer(0.2, reader.rollback)
+    done.start()
+    store.clear_calibration()
+    done.join()
+    reader.close()
+    assert all(b"SecretLabel" not in f.read_bytes() for f in home.glob("log.db*"))

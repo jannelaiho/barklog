@@ -291,8 +291,8 @@ without a dog, 1,927 of them animals. The script for this is not kept here, and 
   sounds and they hid barks: of 175 dogs in white noise 10 dB below the bark, 132 are found instead
   of 126, and of 3,150 in nine kinds of steady noise 2,485 instead of 2,476. In the first table, the rows with rain and
   white noise gained up to 2 dogs each. Of 417 clips of frogs and insects alone, one is taken for a dog,
-  with step 2 or without. The clips have no mice, snakes, whales or hooves alone, so for those it was
-  not measured. With one window in a row, which is not the default, it does cost a little:
+  with step 2 or without. The clips have no mice, snakes, whales, hooves or flapping wings alone, so
+  for those it was not measured. With one window in a row, which is not the default, it does cost a little:
   [the trial for small boards](esp32.md) counts 22.0 false alarms of 392 where it counted 21.5.
 - **Everything else trades one for the other:** about one more false alarm for every four barks gained.
   An animal alone is far more common than one that calls at the very moment the dog barks, and a dog
