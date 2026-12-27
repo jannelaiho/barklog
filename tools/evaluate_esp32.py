@@ -88,6 +88,7 @@ def main(esc50: Path, musan: Path) -> None:
         "seconds between windows   " + "".join(f"{s * GRID / SAMPLE_RATE:>8.2f}" for s, _ in WAYS)
     )
     print("windows in a row          " + "".join(f"{need:>8}" for _, need in WAYS))
+    print("the last column is the share of all windows for which the model had to run again")
     with ProcessPoolExecutor() as pool:
         for name, clips in sounds(esc50)[0].items():
             heard = list(pool.map(listen, clips, chunksize=8))
@@ -95,7 +96,8 @@ def main(esc50: Path, musan: Path) -> None:
                 average(heard, steps, lambda h, s=steps, n=need: bouts(h[:, 0], s, n) > 0)
                 for steps, need in WAYS
             ]
-            print(f"{name:<26}" + "".join(f"{n:>8.1f}" for n in found))
+            again = float(np.concatenate(heard)[:, 1].mean())
+            print(f"{name:<26}" + "".join(f"{n:>8.1f}" for n in found) + f"{again:>8.0%}")
         for kind in KINDS:
             paths = sorted((musan / kind).rglob("*.wav"))
             if not paths:

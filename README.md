@@ -210,7 +210,7 @@ All off until you set them in the [config file](config.example.toml).
 
 Audio is cut into 1-second windows that overlap by half. [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet),
 Google's pretrained sound model, scores each one for 521 kinds of sound, once as it is
-and once with steady noise taken out. Two windows in a row that sound like a dog, and not more like
+and, if it may be a bark, once more with steady noise taken out. Two windows in a row that sound like a dog, and not more like
 another animal, are a bark. Barks less than 10 seconds apart are one bout. Bouts go to SQLite.
 
 Start times and durations are accurate to about a second. "Bursts" counts separate barks or
