@@ -1,6 +1,8 @@
 import sqlite3
 import stat
 import sys
+import threading
+import time
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -307,7 +309,7 @@ def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
     store = Store(path)
     config = configuration.Config()
     with caplog.at_level("WARNING"):
-        listen([], lambda _: None, config, store, Notifier(config), calibrate=True)
+        listen([], lambda *_: None, config, store, Notifier(config), calibrate=True)
     assert "calibration --clear" in caplog.text
     store.add_calibration(2000, 2001, 0.5, "Bark")
     cli.main(["calibration"])
@@ -330,7 +332,7 @@ def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
     assert store.calibration_scoring() is None
 
 
-def test_clear_calibration_admits_when_traces_remain(home, capsys):
+def test_clear_calibration_admits_when_traces_remain(home, capsys, monkeypatch):
     path = configuration.Config().database
     store = Store(path)
     store.add_calibration(1000, 1001, 0.8, "SecretLabel")
@@ -338,12 +340,53 @@ def test_clear_calibration_admits_when_traces_remain(home, capsys):
     reader.execute("BEGIN")
     reader.execute("SELECT * FROM calibration").fetchall()
 
-    store.db.execute("PRAGMA busy_timeout = 50")
-    with pytest.raises(StoreError, match="traces"):
+    monkeypatch.setattr(Store, "PATIENCE", 0.1)
+    with pytest.raises(StoreError, match="is deleted, but traces"):
         store.clear_calibration()
+    assert store.calibration() == []
     reader.close()
 
     assert cli.main(["calibration", "--clear"]) == 0
     assert "deleted" in capsys.readouterr().out
     files = path.parent.glob("barklog.db*")
     assert all(b"SecretLabel" not in f.read_bytes() for f in files)
+
+
+def test_clear_calibration_waits_for_a_program_that_is_soon_done(home):
+    store = Store(home / "log.db")
+    store.add_calibration(1000, 1001, 0.8, "SecretLabel")
+    reader = sqlite3.connect(home / "log.db", isolation_level=None, check_same_thread=False)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM calibration").fetchall()
+    done = threading.Timer(0.2, reader.rollback)
+    done.start()
+    store.clear_calibration()
+    done.join()
+    reader.close()
+    assert store.db.execute("PRAGMA busy_timeout").fetchone() == (5000,)  # as it was
+    assert all(b"SecretLabel" not in f.read_bytes() for f in home.glob("log.db*"))
+
+
+def test_a_logger_can_write_while_clearing_waits(home, monkeypatch):
+    monkeypatch.setattr(Store, "PATIENCE", 2)
+    store = Store(home / "log.db")
+    store.add_calibration(1000, 1001, 0.8, "Bark")
+    reader = sqlite3.connect(home / "log.db", isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM calibration").fetchall()
+    wrote = []
+
+    def write():
+        logger = Store(home / "log.db")
+        logger.add_calibration(1001, 1002, 0.8, "Bark")
+        logger.close()
+        wrote.append(time.monotonic())
+
+    logger = threading.Timer(0.2, write)
+    logger.start()
+    with pytest.raises(StoreError, match="traces"):
+        store.clear_calibration()
+    gave_up = time.monotonic()
+    logger.join()
+    reader.close()
+    assert wrote[0] < gave_up

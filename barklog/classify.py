@@ -42,8 +42,8 @@ GROUPS = {
     "Canidae, dogs, wolves",
 }
 # Sounds that are no voice, and animals whose voice is nothing like a bark. The model hears them in
-# rain and other steady noise, where they hid real barks. Leaving out frogs and insects kept no
-# false alarm away in the clips of docs/tuning.md. For the others that was not measured.
+# rain and other steady noise, where they hid real barks. Counting frogs and insects as other
+# animals kept no false alarm away in the clips of docs/tuning.md. For the rest it was not measured.
 NO_VOICE = {
     "Hiss",
     "Clip-clop",
