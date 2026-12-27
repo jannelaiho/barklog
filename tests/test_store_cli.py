@@ -2,6 +2,7 @@ import sqlite3
 import stat
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -340,7 +341,6 @@ def test_clear_calibration_admits_when_traces_remain(home, capsys, monkeypatch):
     reader.execute("SELECT * FROM calibration").fetchall()
 
     monkeypatch.setattr(Store, "PATIENCE", 0.1)
-    store.db.execute("PRAGMA busy_timeout = 50")
     with pytest.raises(StoreError, match="is deleted, but traces"):
         store.clear_calibration()
     assert store.calibration() == []
@@ -355,7 +355,6 @@ def test_clear_calibration_admits_when_traces_remain(home, capsys, monkeypatch):
 def test_clear_calibration_waits_for_a_program_that_is_soon_done(home):
     store = Store(home / "log.db")
     store.add_calibration(1000, 1001, 0.8, "SecretLabel")
-    store.db.execute("PRAGMA busy_timeout = 0")  # SQLite's own wait doesn't help against a logger
     reader = sqlite3.connect(home / "log.db", isolation_level=None, check_same_thread=False)
     reader.execute("BEGIN")
     reader.execute("SELECT * FROM calibration").fetchall()
@@ -364,4 +363,30 @@ def test_clear_calibration_waits_for_a_program_that_is_soon_done(home):
     store.clear_calibration()
     done.join()
     reader.close()
+    assert store.db.execute("PRAGMA busy_timeout").fetchone() == (5000,)  # as it was
     assert all(b"SecretLabel" not in f.read_bytes() for f in home.glob("log.db*"))
+
+
+def test_a_logger_can_write_while_clearing_waits(home, monkeypatch):
+    monkeypatch.setattr(Store, "PATIENCE", 2)
+    store = Store(home / "log.db")
+    store.add_calibration(1000, 1001, 0.8, "Bark")
+    reader = sqlite3.connect(home / "log.db", isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM calibration").fetchall()
+    wrote = []
+
+    def write():
+        logger = Store(home / "log.db")
+        logger.add_calibration(1001, 1002, 0.8, "Bark")
+        logger.close()
+        wrote.append(time.monotonic())
+
+    logger = threading.Timer(0.2, write)
+    logger.start()
+    with pytest.raises(StoreError, match="traces"):
+        store.clear_calibration()
+    gave_up = time.monotonic()
+    logger.join()
+    reader.close()
+    assert wrote[0] < gave_up

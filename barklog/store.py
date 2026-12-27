@@ -58,7 +58,7 @@ class Store:
     """The methods about calibration that write must not be called inside an open transaction: each
     needs its own, and SQLite has only one at a time."""
 
-    PATIENCE = 5.0  # seconds to wait for other programs, like SQLite's own by default
+    PATIENCE = 5.0  # seconds to wait for other programs when clearing
 
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -226,11 +226,18 @@ class Store:
             self.db.execute("DELETE FROM calibration_scoring")
         # The write-ahead file may still hold the rows, and cannot be emptied while another program
         # is in the middle of something. A logger is only ever for a moment, so try for a while.
-        give_up = time.monotonic() + self.PATIENCE
-        while self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-            if time.monotonic() >= give_up:
-                raise StoreError(
-                    "the calibration data is deleted, but traces of it may remain on disk, because "
-                    "another program is using the database. Close it and run this again."
-                )
-            time.sleep(0.02)
+        # Not with SQLite's own wait: that keeps a logger from writing for as long as it lasts.
+        (usual,) = self.db.execute("PRAGMA busy_timeout").fetchone()
+        self.db.execute("PRAGMA busy_timeout = 0")
+        try:
+            give_up = time.monotonic() + self.PATIENCE
+            while self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                if time.monotonic() >= give_up:
+                    raise StoreError(
+                        "the calibration data is deleted, but traces of it may remain on disk, "
+                        "because another program is using the database. Close it and run this "
+                        "again."
+                    )
+                time.sleep(0.02)
+        finally:
+            self.db.execute(f"PRAGMA busy_timeout = {usual}")
