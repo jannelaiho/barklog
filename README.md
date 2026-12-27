@@ -134,6 +134,8 @@ alarms were rare: none for howling and breaking glass in 103 hours of speech and
 the doorbell. [Tuning](docs/tuning.md#other-sounds) has all the numbers. To find out if it knows
 your doorbell, turn that on, record the bell with your phone and run `barklog analyze` on it.
 
+If you go back to a barklog from before this, it counts the other sounds in the log as barks.
+
 Whining is not on the list, because the model can't tell it from barking. Much of it is logged as
 barking. barklog has no setting for speech, and won't get one.
 

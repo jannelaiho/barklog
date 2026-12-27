@@ -110,6 +110,14 @@ def test_another_sound_is_marked_and_listed_but_is_no_bark(store):
     assert "Another sound" in html and "<b>newer" not in html
 
 
+def test_a_bark_never_covers_another_sound(store):
+    listen(store, *day_bounds(DAY))
+    store.add_bout(Bout(at(9, 30), at(9, 30) + 1, 0.9, kind="doorbell"))
+    store.add_bout(Bout(at(9, 30) + 3, at(9, 31), 0.9))
+    html = page(store, DAY, NOW, lan=False)
+    assert html.index('<i class="bark" style="left') < html.index('<i class="other" style="left')
+
+
 def test_the_rest_of_today_is_neither_quiet_nor_a_gap():
     rows = day_rows([], [(at(0), at(8, 30))], DAY, at(8, 30))
     assert not any(row.gaps for row in rows)

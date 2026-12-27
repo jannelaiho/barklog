@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run = commands.add_parser("run", help="listen to the microphone and log barks")
     run.add_argument("--calibrate", action="store_true", help="also log every faint candidate")
-    run.add_argument("--save-clips", action="store_true", help="save audio of each bout")
+    run.add_argument("--save-clips", action="store_true", help="save audio of each bout of barking")
     run.add_argument(
         "--wait-for-clock",
         action="store_true",
@@ -169,6 +169,8 @@ def cmd_web(args, config: Config) -> None:
         if args.lan:
             print("Anyone on this network who has the link can see when your dog barked, and so")
             print("when you may be out. Nobody can once you stop this.")
+            if config.sounds.chosen:
+                print("It also shows other sounds, and so perhaps when you had visitors.")
         else:
             print("It works only on this computer. For your phone, use `barklog web --lan`.")
         print("Stop with Ctrl+C.", flush=True)

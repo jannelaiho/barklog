@@ -28,8 +28,9 @@ sound. If you run `barklog run` in a terminal yourself, it shows them there.
 - **`[sounds]`**: also stores each howl, ring of the doorbell or breaking glass: which of them, start,
   end, highest score and number of bursts. `barklog web`, the daily digest and every message below
   then include them. A log of the doorbell also shows when you had visitors or a delivery. Speech and
-  other sounds that people make are not among the choices, on purpose. What was logged stays in the
-  log after you turn a sound off, until you delete the log.
+  other sounds that people make are not among the choices, on purpose. After you
+  turn a sound off, no message mentions it any more, but what was logged stays in the log, and
+  `barklog web` shows it, until you delete the log.
 - **ntfy, webhook, MQTT**: a message with the kind of sound, the time and the score of a bout, and
   over MQTT its duration. Never audio. This does leave your home if the server is outside it. Topics on the
   public ntfy.sh server can be read by anyone who guesses the name, and a barking dog can hint
@@ -58,6 +59,7 @@ sound. If you run `barklog run` in a terminal yourself, it shows them there.
 - **`--calibrate`**: also stores the time, dog score and most likely sound label (such as
   "Speech" or "Music") of every moment that looked faintly like a dog. Delete it with
   `barklog calibration --clear`.
-- **`save_clips`**: saves audio of every bout of barking, but not of the other sounds, from 2 seconds before it, up to about a minute,
-  to `~/.local/share/barklog/clips`. That can include people talking. Clips are never deleted
+- **`save_clips`**: saves audio of every bout of barking, from 2 seconds before it, up to about a minute,
+  to `~/.local/share/barklog/clips`. That can include people talking. Other sounds save
+  nothing by themselves, but most howls count as barking too. Clips are never deleted
   for you. Recording people without telling them may be illegal where you live.

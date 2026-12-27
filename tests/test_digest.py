@@ -72,8 +72,9 @@ def text(store, day=DAY, now=MORNING):
     return digest(store, day, now)["text"]
 
 
-def sender(server, at="08:00", hook=False):
+def sender(server, at="08:00", hook=False, howling=False):
     config = Config()
+    config.sounds.howling = howling
     base = f"http://127.0.0.1:{server.server_port}"
     config.notify.ntfy_url = f"{base}/topic"
     config.notify.webhook_url = f"{base}/hook" if hook else ""
@@ -126,6 +127,17 @@ def test_other_sounds_are_named_and_never_counted_as_barks(store):
     assert text(store) == f"Sat 26 Dec: Barked once, for 4 min at 13:20. {heard}"
     facts = digest(store, DAY, MORNING)
     assert (facts["bouts"], facts["other_sounds"]["howling"]) == (1, {"bouts": 2, "total_s": 10.0})
+
+
+def test_a_sound_turned_off_is_no_longer_sent(store, server):
+    listen(store, *day_bounds(DAY))
+    for kind in ("doorbell", "howling"):
+        store.add_bout(Bout(at(9, 12), at(9, 12) + 5, 0.7, kind=kind))
+    sending = sender(server, hook=True, howling=True)
+    assert sending.send_due(store, MORNING)
+    (_, text), (_, facts) = server.received
+    assert text.decode() == "Sat 26 Dec: No barking. Also heard: howling once."
+    assert list(json.loads(facts)["other_sounds"]) == ["howling"]
 
 
 def test_a_restart_is_not_a_gap(store):

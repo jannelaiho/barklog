@@ -224,7 +224,8 @@ def day_view(rows: list[Row]) -> str:
         for (a, b), whole in row.gaps:
             tip = f"Not listening {between(*whole)}"
             marks.append(f'<i class="gap" style="{place(a, b, row)}" data-tip="{tip}"></i>')
-        for part, bout in row.bouts:
+        # Barks first, so that no bark covers another sound.
+        for part, bout in sorted(row.bouts, key=lambda pair: pair[1].kind != BARKING):
             tip = f"{name(bout)} at {clock(bout.start)} for {span(bout.duration)}"
             mark = "bark" if bout.kind == BARKING else "other"
             style = place(part.start, part.end, row)
