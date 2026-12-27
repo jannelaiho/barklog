@@ -11,7 +11,7 @@ bin=.venv/bin
 export PATH="$PWD/$bin:$PATH"
 
 # ruff and mypy skip files without .py unless they are named.
-code=(. scripts/dev/flow)
+code=(. scripts/dev/flow scripts/dev/pretend-microphone)
 
 step() { echo; echo "== $*"; }
 
@@ -27,6 +27,7 @@ ruff check "${code[@]}"
 step types
 mypy
 mypy --strict scripts/dev/flow
+mypy --strict scripts/dev/pretend-microphone
 step tests
 # Without the model the sound tests skip themselves, and a pass would mean little.
 python -c 'from barklog.classify import download_model; download_model()'

@@ -53,22 +53,8 @@ echo "# my own line" >> "$config"
 grep -qx "# my own line" "$config" || fail "the second install replaced the settings"
 
 step "with a pretend microphone it logs a bark"
-# ALSA plays the recording as if it came from a microphone, and then silence.
-sudo tee /etc/asound.conf >/dev/null <<CONF
-pcm.!default {
-  type file
-  slave.pcm "null"
-  file /dev/null
-  infile /usr/local/share/barklog-dog.raw
-  format raw
-}
-CONF
-python3 - <<'PY' | sudo tee /usr/local/share/barklog-dog.raw >/dev/null
-import array, sys, wave
-with wave.open("tests/fixtures/dog.wav") as w:
-    pcm = array.array("h", w.readframes(w.getnframes()))
-array.array("f", (s / 32768 for s in pcm)).tofile(sys.stdout.buffer)
-PY
+sudo scripts/dev/pretend-microphone /usr/local/share/barklog-microphone
+sudo cp /usr/local/share/barklog-microphone/asound.conf /etc/asound.conf
 sudo systemctl restart barklog
 until_true "the bark is in the log" more_barks_than 0
 "$barklog" today
@@ -77,7 +63,7 @@ step "after a crash it starts again"
 pid="$(property MainPID)"
 [ "$pid" != 0 ] || fail "it is not running"
 sudo kill -KILL "$pid"
-before="$(barks)"
+before="$(barks)" || fail "the log can't be read after the crash"
 until_true "a new process runs" new_process "$pid"
 # "INFO listening" comes before the microphone is opened, so only a new bark shows that it hears.
 until_true "it hears the dog again" more_barks_than "$before"

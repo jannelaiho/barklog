@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Builds the Docker image and tries it with a pretend microphone, as CI does.
+# It deletes barklog's container and volume, and so the log of anyone who runs barklog in Docker.
+# Never run it on your own computer.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "This deletes barklog's log in Docker. Only CI runs it." >&2; exit 1; }
+
+microphone=/usr/local/share/barklog-microphone
+more="$(mktemp --suffix .yaml)"
+compose() { docker compose -f compose.yaml -f "$more" "$@"; }
+
+step() { echo; echo "== $*"; }
+fail() {
+  echo "FAILED: $*" >&2
+  compose ps --all >&2 || true
+  compose logs --tail 50 >&2 || true
+  exit 1
+}
+in_container() { compose exec -T barklog "$@"; }
+# When each bout in the log started, the oldest first.
+bouts() {
+  in_container python -c 'import sqlite3
+for (start,) in sqlite3.connect("/data/barklog/barklog.db").execute("SELECT start FROM bouts ORDER BY id"):
+    print(start)'
+}
+until_barked() {
+  for _ in $(seq 40); do
+    if [ -n "$(bouts 2>/dev/null)" ]; then echo "ok: $1"; return; fi
+    sleep 1
+  done
+  fail "$1"
+}
+
+step "build the image"
+docker compose build
+
+step "it finds the bark in a recording"
+heard="$(docker compose run --rm -v "$PWD/tests/fixtures/dog.wav:/dog.wav:ro" barklog analyze /dog.wav)"
+echo "$heard"
+[[ "$heard" == "Barked once"* ]] || fail "it did not find the bark"
+
+step "with a pretend microphone it logs a bark"
+sudo scripts/dev/pretend-microphone "$microphone"
+cat > "$more" <<YAML
+services:
+  barklog:
+    volumes:
+      - $microphone:$microphone:ro
+      - $microphone/asound.conf:/etc/asound.conf:ro
+YAML
+compose up -d
+until_barked "the bark is in the log"
+
+step "it may use a sound device"
+# No machine of GitHub's has one, and the pretend microphone needs none. So this makes a device file
+# without a device behind it. Linux says that only to those who may open the file.
+sudo mkdir -p /dev/snd
+sudo rm -f /dev/snd/pretend
+sudo mknod -m 660 /dev/snd/pretend c 116 250
+sudo chgrp 29 /dev/snd/pretend
+in_container python -c 'import errno, os, sys
+try:
+    os.open("/dev/snd/pretend", os.O_RDWR)
+except OSError as e:
+    print(e)
+    sys.exit(e.errno not in (errno.ENXIO, errno.ENODEV))' || fail "it may not open a sound device"
+
+step "a new container keeps the log"
+first="$(bouts | head -n 1)"
+compose down  # deletes the container, not the volume. Replacing it alone would keep any volume.
+compose up -d
+until_barked "there is a log"
+[ "$(bouts | head -n 1)" = "$first" ] || fail "the first bark is gone"
+
+echo; echo "All Docker checks passed."

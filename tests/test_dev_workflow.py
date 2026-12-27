@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -213,24 +213,71 @@ def test_outside_contributors_keep_their_own_email() -> None:
     assert problems(pull=pull, commits=[commit("person@example.com")], approved=HEAD) == []
 
 
+class Job(NamedTuple):
+    names: list[str]  # as the pull request page shows them
+    pull_only: bool
+
+
+def ci_jobs(workflow: str) -> dict[str, Job]:
+    """The jobs by id, without the report. Reads only the kinds of YAML that check.yml uses."""
+    text = re.sub(r"(^|\s)#.*$", "", workflow, flags=re.MULTILINE).split("\njobs:\n")[1]
+    jobs = {}
+    for job in re.split(r"^  (?=[\w-]+:\s*$)", text, flags=re.MULTILINE)[1:]:
+        job_id = job.split(":")[0]
+        if job_id == "report":
+            continue
+        found = re.search(r"^    name: (.*?)\s*$", job, re.MULTILINE)
+        name = found.group(1) if found else job_id
+        choice = re.fullmatch(r"\$\{\{ matrix\.(\w+) \}\}", name)
+        values = re.search(r"matrix:\s*\n\s+\w+: \[(.*)\]", job)
+        if choice:
+            names = re.findall(rf"- {choice.group(1)}: (.*?)\s*$", job, re.MULTILINE)
+        elif "matrix:" not in job:
+            names = [name]
+        else:
+            # GitHub adds the values to the name.
+            listed = re.findall(r"[^\s,\"]+", values.group(1)) if values else []
+            names = [f"{name} ({value})" for value in listed]
+        assert names, f"can't tell the names of the job {job_id}: teach this test"
+        jobs[job_id] = Job(names, "    if: ${{ github.event_name == 'pull_request' }}" in job)
+    return jobs
+
+
 def test_required_checks_are_the_jobs_ci_runs() -> None:
-    workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    versions = re.search(r"python: \[(.*)\]", workflow)
-    assert versions is not None
-    jobs = tuple(f"check ({v})" for v in re.findall(r"[\d.]+", versions.group(1)))
-    jobs += tuple(re.findall(r"- system: (.*)", workflow))
-    # A job without a name of its own goes by its id.
-    for job in re.split(r"^  (?=[\w-]+:$)", workflow.split("\njobs:\n")[1], flags=re.MULTILINE)[1:]:
-        if "matrix:" not in job and not job.startswith("report:"):
-            name = re.search(r"^    name: (.*)$", job, re.MULTILINE)
-            jobs += (name.group(1) if name else job.split(":")[0],)
-    assert jobs == flow.REQUIRED_CHECKS
+    jobs = ci_jobs((ROOT / ".github/workflows/check.yml").read_text())
+    # What a skipped job would have tried on main has to be tried before the merge.
+    always = [name for job in jobs.values() if not job.pull_only for name in job.names]
+    assert sorted(always) == sorted(flow.MAIN_CHECKS)
+    assert sorted(n for job in jobs.values() for n in job.names) == sorted(flow.REQUIRED_CHECKS)
 
 
-def test_the_report_on_main_covers_every_job() -> None:
+def test_the_report_on_main_covers_every_job_there() -> None:
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    jobs = re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n")[1], re.MULTILINE)
-    assert f"needs: [{', '.join(job for job in jobs if job != 'report')}]" in workflow
+    jobs = [job for job, about in ci_jobs(workflow).items() if not about.pull_only]
+    assert f"needs: [{', '.join(jobs)}]" in workflow
+
+
+@pytest.mark.parametrize(
+    ("job", "names"),
+    [
+        ("  new:\n    runs-on: x\n", ["new"]),
+        ("  new:  # why\n    name: Shown  # why\n", ["Shown"]),
+        ('  new:\n    strategy:\n      matrix:\n        os: [a, "b"]\n', ["new (a)", "new (b)"]),
+        (
+            "  new:\n    name: ${{ matrix.os }}\n    strategy:\n      matrix:\n        include:\n"
+            "          - os: a b\n            python: 3\n          - os: c\n",
+            ["a b", "c"],
+        ),
+    ],
+)
+def test_a_new_job_is_noticed(job: str, names: list[str]) -> None:
+    workflow = f"on:\njobs:\n{job}\n  report:\n    needs: [new]\n"
+    assert ci_jobs(workflow)["new"].names == names
+
+
+def test_a_job_that_the_tests_cannot_read_is_no_pass() -> None:
+    with pytest.raises(AssertionError, match="new"):
+        ci_jobs("on:\njobs:\n  new:\n    strategy:\n      matrix: ${{ something }}\n")
 
 
 @pytest.mark.parametrize(
@@ -792,6 +839,7 @@ def test_rerun_of_an_old_commit_reports_nothing(monkeypatch: pytest.MonkeyPatch)
     ("checks", "state"),
     [
         (ci(), "green"),
+        ([check for check in ci() if check["name"] in flow.MAIN_CHECKS], "green"),  # no Mac there
         ([], "waiting"),
         (ci()[:1], "waiting"),
         (ci("in_progress", None), "waiting"),

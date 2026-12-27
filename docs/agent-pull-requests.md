@@ -110,9 +110,10 @@ It squashes and merges only if the pull request names its issue, is up to date w
 passing CI, and has a review with no blocking findings of its newest change. Then it waits for the
 checks on `main`, a few minutes, and says how they ended.
 
-GitHub has few Macs, and the macOS check can wait more than ten minutes for one. If `flow merge`
-stops waiting before it ends, it says so: look at the checks on `main` later. If they fail, the
-issue below is filed anyway.
+GitHub has few Macs, and the macOS check can wait more than ten minutes for one. After 15, GitHub
+cancels it without having run it, and tells nobody. Then run it again, with the number after
+`/runs/` in the link of the check: `gh api -X POST repos/jannelaiho/barklog/actions/runs/<number>/rerun-failed-jobs`.
+On `main`, macOS and Docker don't run: the same files passed there in the pull request.
 
 If the checks fail on `main`, CI files the issue "Urgent: the checks failed on main" and other merges
 wait. Whoever merged last takes it: run a failed download again, otherwise undo the change with
