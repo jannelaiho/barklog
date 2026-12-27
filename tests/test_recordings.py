@@ -1,6 +1,7 @@
 """Recordings of any length. No sound model and no real ffmpeg needed."""
 
 import io
+import struct
 import sys
 import threading
 import tracemalloc
@@ -149,6 +150,31 @@ def test_a_recording_cut_short_is_not_called_quiet(
     assert cli.main(["analyze", str(path), "--started", "08:30"]) == 0
     sentence = capsys.readouterr().out.splitlines()[0]
     assert sentence.endswith(expected) and "quiet otherwise" not in sentence
+
+
+@pytest.mark.parametrize(
+    ("tag", "channels", "width"),
+    [(1, 2, 2), (1, 1, 3), (3, 1, 4), (0xFFFE, 2, 2)],  # 0xFFFE: Python 3.11 can't open it
+)
+def test_a_cut_wav_that_ffmpeg_reads_in_silence_is_noticed(
+    tmp_path, ffmpeg, capsys, caplog, loud_is_a_bark, tag, channels, width
+):
+    ffmpeg("sys.stdout.buffer.write(bytes(4 * 160_000))")
+    frame = channels * width
+    size = 125 * 48_000 * frame
+    fmt = struct.pack("<HHIIHH", tag, channels, 48_000, 48_000 * frame, frame, 8 * width)
+    if tag == 0xFFFE:
+        fmt += struct.pack("<HHI", 22, 16, 3) + bytes.fromhex("0100000000001000800000aa00389b71")
+    chunks = b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"note\x03\0\0\0abc\0"
+    header = b"RIFF" + struct.pack("<I", size) + b"WAVE" + chunks
+    path = tmp_path / "cut.wav"
+    with path.open("wb") as f:
+        f.write(header + b"data" + struct.pack("<I", size))
+        f.truncate(f.tell() + 10 * 48_000 * frame)
+    assert cli.main(["analyze", str(path)]) == 0
+    sentence = capsys.readouterr().out.splitlines()[0]
+    assert sentence == "Quiet in what could be read, but part of the recording is lost."
+    assert "cut short: 115 s" in caplog.text
 
 
 def test_a_damaged_phone_recording_is_not_called_quiet(ffmpeg, capsys, loud_is_a_bark):

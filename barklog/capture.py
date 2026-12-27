@@ -184,6 +184,9 @@ def _read(path: Path, on_loss: Callable[[], object]) -> Iterator[np.ndarray]:
         raise CaptureError(f"no such file: {path}")
     try:
         with path.open("rb") as f:
+            # ffmpeg says nothing about a WAV that ends too early.
+            missing = _missing_seconds(f)
+            f.seek(0)
             try:
                 w = wave.open(f)
             except (wave.Error, EOFError):
@@ -199,11 +202,39 @@ def _read(path: Path, on_loss: Callable[[], object]) -> Iterator[np.ndarray]:
                         path,
                     )
                 elif (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2):
-                    yield from _wav(w, path, on_loss)
+                    yield from _wav(w, path)
+                    _report_cut(path, missing, on_loss)
                     return
     except OSError as e:
         raise CaptureError(f"cannot read {path}: {e.strerror}") from e
     yield from _ffmpeg(path, on_loss)
+    _report_cut(path, missing, on_loss)
+
+
+def _missing_seconds(f: BinaryIO) -> float:
+    """How much audio a WAV of any format should hold according to its header, but does not."""
+    riff = f.read(12)
+    if riff[:4] != b"RIFF" or riff[8:] != b"WAVE":
+        return 0
+    byte_rate = 0
+    while len(header := f.read(8)) == 8:
+        name, size = header[:4], int.from_bytes(header[4:], "little")
+        at = f.tell()
+        if name == b"fmt ":
+            byte_rate = int.from_bytes(f.read(12)[8:12], "little")
+        elif name == b"data":
+            missing = size - (f.seek(0, 2) - at)
+            # Programs that can't go back to fill in the length write one near these limits.
+            unknown = any(abs(size - limit) <= 65536 for limit in (2**31, 2**32))
+            return missing / byte_rate if missing > 0 and byte_rate and not unknown else 0
+        f.seek(at + size + size % 2)
+    return 0
+
+
+def _report_cut(path: Path, missing: float, on_loss: Callable[[], object]) -> None:
+    if missing:
+        on_loss()
+        log.warning("%s is cut short: %.0f s of what it should hold is missing", path, missing)
 
 
 def _only_chunks(f: BinaryIO) -> bool:
@@ -222,10 +253,7 @@ def _only_chunks(f: BinaryIO) -> bool:
     return at - end in (0, 1)
 
 
-def _wav(w: wave.Wave_read, path: Path, on_loss: Callable[[], object]) -> Iterator[np.ndarray]:
-    missing = w.getnframes()
-    # Programs that can't go back to fill in the length write one near these limits.
-    unknown = any(abs(2 * missing - limit) <= 65536 for limit in (2**31, 2**32))
+def _wav(w: wave.Wave_read, path: Path) -> Iterator[np.ndarray]:
     while True:
         try:
             pcm = w.readframes(BLOCK)
@@ -234,14 +262,7 @@ def _wav(w: wave.Wave_read, path: Path, on_loss: Callable[[], object]) -> Iterat
         if not pcm:
             break
         # A file that was cut short can end in half a sample.
-        samples = np.frombuffer(pcm, "<i2", len(pcm) // 2)
-        missing -= len(samples)
-        yield samples.astype(np.float32) / 32768
-    if missing > 0 and not unknown:
-        on_loss()
-        log.warning(
-            "%s is cut short: %.0f s of what it should hold is missing", path, missing / SAMPLE_RATE
-        )
+        yield np.frombuffer(pcm, "<i2", len(pcm) // 2).astype(np.float32) / 32768
 
 
 def _ffmpeg(path: Path, on_loss: Callable[[], object]) -> Iterator[np.ndarray]:
