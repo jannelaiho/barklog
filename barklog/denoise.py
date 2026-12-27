@@ -9,7 +9,7 @@ STEP = FRAME // 2
 QUIETEST = 0.3  # noise is as loud as this share of the frames, the quietest ones
 STRENGTH = 1.5  # how much more than that is taken away
 KEEP = 0.1  # what stays of pure noise. Removing all of it leaves chirps that sound like birds.
-DECAY = 0.5  # per frame, at the fastest, so the end of a bark is not cut off
+HOLD = 0.5  # share of the frame before that is kept at least, so a bark does not end abruptly
 
 # Applied before and after the change. Squared, two overlapping halves add up to one.
 SHAPE = np.sqrt(np.hanning(FRAME + 1)[:-1]).astype(np.float32)
@@ -28,7 +28,7 @@ def denoise(window: np.ndarray) -> np.ndarray:
     whole = level[1 : length // STEP]  # leaves out frames that are partly padding
     noise = np.quantile(whole, QUIETEST, axis=0)
     gain = np.clip(1 - STRENGTH * noise / np.maximum(level, 1e-9), KEEP, 1)
-    gain[1:] = np.maximum(gain[1:], DECAY * gain[:-1])
+    gain[1:] = np.maximum(gain[1:], HOLD * gain[:-1])
 
     cleaned = np.fft.irfft(spectrum * gain, axis=1) * SHAPE
     out = np.zeros(len(padded), np.float32)

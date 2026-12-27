@@ -8,6 +8,9 @@
 
 ## Then calibrate for a day
 
+If you calibrated with a version from before 2026-12-27, run `barklog calibration --clear` first. It
+scored sounds differently, so the old data gives wrong counts.
+
 ```
 sudo systemctl stop barklog      # if it runs as a service
 barklog run --calibrate          # leave it running, stop with Ctrl+C
@@ -64,6 +67,11 @@ Older versions of this page gave slightly different numbers for "Before", such a
 and 24 dogs in rain. The clips now have a second of silence, or of the noise, around them, because
 a microphone that is always on hears that too.
 
+YAMNet also has a "Bark" class. It looks better on clean clips, but in noise it loses out. That was
+measured on ESC-50 with an earlier version, one hearing and one window: with white noise 20 dB below
+and the same 2 false alarms, "Bark" and its close relatives found 28 of 40 where "Dog" found 37.
+"Dog" may also react to growling or whining.
+
 ### Speech and music
 
 `tools/evaluate_musan.py` on [MUSAN](https://openslr.org/17): 60.4 hours of speech and 42.6 hours
@@ -92,14 +100,18 @@ none.
 2. A window that scores higher as another animal, such as a pig or a cat, counts as 0.
 3. Two windows in a row have to reach the threshold. Because of that it can be low.
 
-This was chosen on other sounds than the ESC-50 table shows: 388 dog clips (every third one for the
-noise removal), 2,339 other clips and 260 noises from
-[FSD50K](https://zenodo.org/records/4060432), without any recording that ESC-50 also has. Two
-caveats:
+The threshold and the way of combining the scores were chosen on other sounds than the ESC-50 table
+shows: 388 dog clips (every third one for the noise removal), 2,339 other clips and 260 noises from
+[FSD50K](https://zenodo.org/records/4060432), without any recording that ESC-50 also has. The
+numbers are still a little optimistic:
 
-- Half of MUSAN was used for choosing too, so its table is a little optimistic. In the other half,
-  false alarms from speech went from 18 to 5.
-- Step 2 was added after a first try did poorly on the animals in ESC-50.
+- Two earlier versions were also measured on ESC-50, and the results led to steps 1 and 2. The first
+  took too many of its animals for dogs. The second found too few dogs in its rain.
+- Half of MUSAN was used for choosing too. In the other half, false alarms from speech went from 18
+  to 5.
+
+The price of step 2: a dog that barks while a crow or a hen is just as loud is missed more often
+than before.
 
 What did less well on the FSD50K clips:
 
