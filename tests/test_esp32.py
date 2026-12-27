@@ -35,7 +35,35 @@ def test_the_cut_network_hears_the_same(model):
     windows = [w.samples for name in ("dog", "baby") for w in audio_file(FIXTURES / f"{name}.wav")]
     expected = [ours(w).score for w in windows]
     assert max(expected) > 0.5 and min(expected) < 0.05
-    assert [board(w).score for w in windows] == pytest.approx(expected, abs=0.05)
+    assert [board(w).score for w in windows] == pytest.approx(expected, abs=0.02)
+
+
+def test_the_picture_is_the_one_the_model_makes_itself(model):
+    import esp32_model
+    from ai_edge_litert.interpreter import Interpreter, OpResolverType
+
+    whole = Interpreter(
+        model_path=str(model),
+        experimental_preserve_all_tensors=True,
+        experimental_op_resolver_type=OpResolverType.BUILTIN_WITHOUT_DEFAULT_DELEGATES,
+    )
+    whole.allocate_tensors()
+    (picture,) = (t for t in whole.get_tensor_details() if t["name"] == "log_mel_spectrogram")
+    for window in audio_file(FIXTURES / "dog.wav"):
+        whole.set_tensor(whole.get_input_details()[0]["index"], window.samples)
+        whole.invoke()
+        expected = whole.get_tensor(picture["index"])
+        assert esp32_model.log_mel(window.samples) == pytest.approx(expected, abs=0.001)
+
+
+def test_a_recording_is_never_overwritten(tmp_path):
+    import esp32_model
+
+    recording = tmp_path / "dog.wav"
+    recording.write_bytes(b"sound")
+    with pytest.raises(SystemExit, match="must end in .tflite"):
+        esp32_model.main(recording, [])
+    assert recording.read_bytes() == b"sound"
 
 
 def test_the_cut_network_leaves_out_what_a_small_board_cannot_do(model):

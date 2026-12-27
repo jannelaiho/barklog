@@ -31,7 +31,7 @@ from barklog.events import BoutTracker
 GRID = HOP // 2  # every step below is a whole number of these
 STEPS = (2, 3, 4)
 WAYS = [(steps, need) for steps in STEPS for need in (2, 1)]  # and windows in a row
-ONE_RUN = 0.508  # seconds for one run on an ESP32-S3, measured by somebody else: docs/esp32.md
+ONE_RUN = (0.508, 0.650)  # seconds for one run on an ESP32-S3, as others report: docs/esp32.md
 DEFAULT = Detection()
 
 # For each window: the score, and whether the second run was needed for it.
@@ -118,10 +118,8 @@ def main(esc50: Path, musan: Path) -> None:
             print(f"  the second run matters in {again:.1%} of the windows")
             for steps in STEPS:
                 step = steps * GRID / SAMPLE_RATE
-                busy = ONE_RUN * (1 + again) / step
-                print(
-                    f"  one window every {step:.2f} s keeps the board busy {busy:.0%} of the time"
-                )
+                busy = " or ".join(f"{run * (1 + again) / step:.0%}" for run in ONE_RUN)
+                print(f"  one window every {step:.2f} s keeps the board busy {busy} of the time")
 
 
 if __name__ == "__main__":

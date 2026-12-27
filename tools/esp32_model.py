@@ -134,6 +134,8 @@ class OnBoard(Classifier):
 
 
 def main(out: Path, recordings: list[Path]) -> None:
+    if out.suffix != ".tflite":  # such as the first of *.wav, which would be overwritten
+        sys.exit(f"{out}: the first name is the file to write, and it must end in .tflite")
     path = download_model()
     model = cut(path.read_bytes())
     out.write_bytes(model)
@@ -160,7 +162,9 @@ def main(out: Path, recordings: list[Path]) -> None:
     limit = Detection().threshold
     barks = pairs >= limit
     print(f"{len(pairs)} windows of {len(recordings)} recordings")
-    print(f"exactly the same score for barking: {np.mean(apart == 0):.1%}")
+    some = pairs.max(axis=1) > 0
+    same = np.sum(apart[some] == 0)
+    print(f"{some.sum()} of them sound at all like barking to either, {same} with the same score")
     print(f"largest difference, on a scale from 0 to 1: {apart.max():.3f}")
     print(
         f"at or above {limit}: {barks[:, 0].sum()} with barklog's model, {barks[:, 1].sum()} here,"
