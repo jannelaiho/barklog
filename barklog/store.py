@@ -127,6 +127,8 @@ class Store:
 
     def claim_digest(self, day: str, target: str) -> bool:
         """Mark a digest as sent. False if it already was."""
+        # On disk before the message goes out, so that a power cut can't lose the mark.
+        self.db.execute("PRAGMA synchronous = FULL")
         cursor = self.db.execute("INSERT OR IGNORE INTO digests VALUES (?, ?)", (day, target))
         return cursor.rowcount == 1
 

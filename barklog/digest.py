@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
 from .config import Config
@@ -25,7 +26,12 @@ def digest(store: Store, day: date, now: datetime) -> dict:
     since, until = day_bounds(day)
     so_far = now.timestamp() < until
     until = min(until, now.timestamp())
-    bouts = store.bouts(since, until)
+    # A bout over midnight counts on both days, each with its own part. None lasts a whole day.
+    bouts = [
+        replace(b, start=max(b.start, since), end=min(b.end, until))
+        for b in store.bouts(since - 86400, until)
+        if b.end > since
+    ]
     listened = store.listened(since, until)
     gap = until - since - listened
     longest = max(bouts, key=lambda b: b.duration, default=None)
@@ -73,6 +79,8 @@ class DigestSender:
         self._at = max(self._at, time(0, 1))
         self._notifier = notifier
         self._done: date | None = None
+        self._failed: date | None = None
+        self._refused: set[tuple[str, str]] = set()  # marks that have to go away
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -102,6 +110,10 @@ class DigestSender:
     def send_due(self, store: Store, now: datetime) -> bool:
         """Send what is due at `now` (local time). False if something should be tried again."""
         yesterday = now.date() - timedelta(days=1)
+        if self._failed and self._failed != yesterday:
+            log.error("gave up on the digest for %s", self._failed)
+            self._failed = None
+        self._remove_marks(store)
         if now.time() < self._at or self._done == yesterday:
             return True
         data = {"event": "digest"} | digest(store, yesterday, now)
@@ -110,11 +122,18 @@ class DigestSender:
             if not store.claim_digest(yesterday.isoformat(), target):
                 continue
             if not self._notifier.send_once(target, data):
-                store.release_digest(yesterday.isoformat(), target)
                 ok = False
+                self._failed = yesterday
+                self._refused.add((yesterday.isoformat(), target))
+                self._remove_marks(store)
         if ok:
-            self._done = yesterday
+            self._done, self._failed = yesterday, None
         return ok
+
+    def _remove_marks(self, store: Store) -> None:
+        for mark in list(self._refused):
+            store.release_digest(*mark)
+            self._refused.remove(mark)  # only now: if the database was busy, try again later
 
 
 def day_bounds(day: date) -> tuple[float, float]:

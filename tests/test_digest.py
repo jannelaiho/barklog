@@ -116,6 +116,15 @@ def test_a_restart_is_not_a_gap(store):
     assert text(store) == "Sat 26 Dec: Quiet all day."
 
 
+def test_barking_over_midnight_counts_on_both_days(store):
+    midnight = day_bounds(DAY)[1]
+    listen(store, midnight - 86400, midnight + 86400)
+    store.add_bout(Bout(midnight - 600, midnight + 1800, 0.9))
+    assert text(store).endswith("Barked once, for 10 min at 23:50, quiet otherwise.")
+    sunday = text(store, DAY + timedelta(days=1), datetime(2026, 12, 28, 8))
+    assert sunday.endswith("Barked once, for 30 min at 00:00, quiet otherwise.")
+
+
 def test_today_so_far_does_not_count_the_rest_of_the_day_as_a_gap(store):
     listen(store, at(0), at(15))
     assert text(store, now=datetime(2026, 12, 26, 15)) == "Sat 26 Dec: Quiet so far."
@@ -215,7 +224,7 @@ def test_midnight_waits_until_yesterday_is_in_the_log(server, store):
     assert len(server.received) == 1
 
 
-@pytest.mark.parametrize("reply", [301, 404, 429, 503])
+@pytest.mark.parametrize("reply", [404, 429, 503])
 def test_a_refusal_is_tried_again_only_where_it_failed(server, store, reply):
     server.replies = [200, reply]
     digests = sender(server, hook=True)
@@ -224,7 +233,7 @@ def test_a_refusal_is_tried_again_only_where_it_failed(server, store, reply):
     assert [path for path, _ in server.received] == ["/topic", "/hook", "/hook"]
 
 
-@pytest.mark.parametrize("reply", [None, 500, 502, 504])
+@pytest.mark.parametrize("reply", [None, 301, 302, 303, 500, 502, 504])
 def test_not_sent_again_when_it_may_have_arrived(server, store, reply, caplog):
     server.replies = [reply]
     digests = sender(server)
@@ -242,6 +251,37 @@ def test_no_connection_is_tried_again(server, store):
     digests._notifier.config.ntfy_url = f"http://127.0.0.1:{port}/topic"
     assert digests.send_due(store, MORNING + timedelta(minutes=1)) is True
     assert len(server.received) == 1
+
+
+def test_a_busy_database_does_not_lose_a_refused_digest(server, store, monkeypatch):
+    server.replies = [503]
+    digests = sender(server)
+    with monkeypatch.context() as patch:
+
+        def busy(*args):
+            raise sqlite3.OperationalError("database is locked")
+
+        patch.setattr(store, "release_digest", busy)
+        with pytest.raises(sqlite3.OperationalError):
+            digests.send_due(store, MORNING)
+    assert digests.send_due(store, MORNING + timedelta(minutes=1)) is True
+    assert len(server.received) == 2
+
+
+def test_giving_up_at_midnight_is_logged(server, store, caplog):
+    server.replies = [503]
+    digests = sender(server)
+    digests.send_due(store, MORNING)
+    assert "gave up" not in caplog.text
+    for minute in (0, 1):
+        digests.send_due(store, datetime(2026, 12, 28, 0, minute))
+    assert caplog.text.count("gave up on the digest for 2026-12-26") == 1
+
+
+def test_the_mark_is_on_disk_before_sending(store):
+    # A real power cut can't be tried here. FULL (2) makes SQLite wait for the disk.
+    store.claim_digest("2026-12-26", "ntfy")
+    assert store.db.execute("PRAGMA synchronous").fetchone() == (2,)
 
 
 class Noon(datetime):

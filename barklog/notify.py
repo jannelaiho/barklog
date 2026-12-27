@@ -140,7 +140,8 @@ class Notifier:
             with _opener.open(request, timeout=10):
                 return True
         except urllib.error.HTTPError as e:
-            error, refused = e, e.code < 500 or e.code == 503
+            # A redirect is unclear: some servers do the work first and then answer with one.
+            error, refused = e, 400 <= e.code < 500 or e.code == 503
         except urllib.error.URLError as e:  # urllib's word for: no connection
             error, refused = e, True
         except (OSError, ValueError, http.client.HTTPException) as e:
