@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import http.client
+import os
 import re
 import socket
 import threading
@@ -15,6 +16,7 @@ from barklog.digest import day_bounds
 from barklog.events import Bout
 from barklog.page import (
     DAYS,
+    STYLE,
     HourTotal,
     day_rows,
     day_totals,
@@ -127,6 +129,34 @@ def test_the_rest_of_today_is_neither_quiet_nor_a_gap():
 def test_a_restart_is_not_a_gap():
     listening = [(at(0), at(10)), (at(10) + 40, day_bounds(DAY)[1])]
     assert not any(row.gaps for row in day_rows([], listening, DAY, NOW.timestamp()))
+
+
+def test_the_first_minute_of_a_day_without_listening_is_not_called_quiet(store):
+    midnight = at(0)
+    first, *later = day_rows([], [], DAY, midnight + 30)
+    assert [part for part, _ in first.gaps] == [(midnight, midnight + 30)]
+    assert not any(row.gaps for row in later)
+    assert not any(row.gaps for row in day_rows([], [], DAY, midnight))
+    html = page(store, DAY, datetime.fromtimestamp(midnight + 30), lan=False)
+    assert "<td>00:00</td><td>30 s</td><td>Not listening</td>" in html
+
+
+def test_all_views_agree_about_a_bout_longer_than_a_day(store):
+    start = at(0) - 2 * 86400
+    listen(store, start, at(12))
+    store.add_bout(Bout(start, at(12), 0.9))
+    html = page(store, DAY, NOW, lan=False)
+    assert "Barked once, for 12&nbsp;h 0&nbsp;min at 00:00" in html
+    assert "Sat 26 Dec: Barked once, 12 h 0 min in all" in html
+
+
+def test_the_page_says_what_the_grey_under_a_day_means(store):
+    html = page(store, DAY, NOW, lan=False)
+    assert "how much of the day barklog was not listening, not when" in html
+
+
+def test_one_missed_hour_in_a_day_is_wide_enough_to_see():
+    assert re.search(r"\.days \.gap\{[^}]*min-width:3px", STYLE)
 
 
 def test_day_totals_count_a_bout_over_midnight_on_both_days():
@@ -301,12 +331,40 @@ def test_a_failed_start_gives_the_place_back(server, monkeypatch, caplog):
     assert get(server, f"/{server.key}/")[0].status == 200
 
 
+def test_ctrl_c_just_after_a_connection_starts_gives_its_place_back_once(server, monkeypatch):
+    start = threading.Thread.start
+
+    def interrupted(self):
+        start(self)
+        raise KeyboardInterrupt
+
+    ours, theirs = socket.socketpair()
+    with ours, monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            server.process_request(theirs, ("127.0.0.1", 1))
+        assert server._free._value == server.MOST_AT_ONCE - 1  # the thread still answers
+    deadline = time.monotonic() + 5
+    while server._free._value < server.MOST_AT_ONCE and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert server._free._value == server.MOST_AT_ONCE
+
+
+def test_no_other_program_can_take_the_port_on_windows():
+    # Elsewhere it lets barklog start again at once. Only the check on Windows can tell.
+    assert PageServer.allow_reuse_address == (os.name == "posix")
+
+
 def test_too_many_connections_are_turned_away(server, caplog):
     held = [socket.create_connection(server.server_address) for _ in range(server.MOST_AT_ONCE)]
     for _ in range(2):
         with socket.create_connection(server.server_address, timeout=5) as one_more:
             assert one_more.recv(1) == b""
     assert caplog.text.count("too many connections") == 1
+    server._said_full -= 60  # a minute later
+    with socket.create_connection(server.server_address, timeout=5) as one_more:
+        assert one_more.recv(1) == b""
+    assert caplog.text.count("too many connections") == 2
     for connection in held:
         connection.close()
     deadline = time.monotonic() + 5

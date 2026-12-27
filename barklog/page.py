@@ -65,7 +65,10 @@ def seconds(spans: list[Span]) -> float:
 
 
 def gaps(listening: list[Span], since: float, until: float) -> list[Span]:
-    """Times without listening. A restart is too short to count."""
+    """Times without listening. A restart is too short to count, but not the first minute of a day
+    in which barklog has not listened yet."""
+    if not listening:
+        return [(since, until)] if since < until else []
     edges = [since, *(t for part in listening for t in part), until]
     pairs = zip(edges[::2], edges[1::2], strict=True)
     return [(a, b) for a, b in pairs if b - a >= SMALLEST_GAP]
@@ -133,14 +136,15 @@ def page(store: Store, day: date, now: datetime, lan: bool) -> str:
     today, moment = now.date(), now.timestamp()
     since, until = day_bounds(day)
     until = min(until, moment)
-    bouts = bouts_within(store.bouts(since - LONGEST_BOUT, until), since, until)
+    first, _ = day_bounds(today - timedelta(days=DAYS - 1))
+    # Read once for all views, so that they agree about a bout that lasts for days.
+    barking = store.bouts(min(since, first) - LONGEST_BOUT, moment)
+    bouts = bouts_within(barking, since, until)
     others = bouts_within(store.other_sounds(since - LONGEST_BOUT, until), since, until)
     everything = sorted(bouts + others, key=lambda b: b.start)
     listening = store.listening(since, until)
 
-    first, _ = day_bounds(today - timedelta(days=DAYS - 1))
-    month = store.bouts(first - LONGEST_BOUT, moment), store.listening(first, moment)
-    month = bouts_within(month[0], first, moment), month[1]
+    month = bouts_within(barking, first, moment), store.listening(first, moment)
     totals = day_totals(*month, today, moment)
 
     heard = seconds(listening)
@@ -291,7 +295,8 @@ def days_view(totals: list[DayTotal], shown: date) -> str:
         )
     scale = f'<div class="top">{top}</div>' if top else ""
     return f'<div class="days">{scale}<ol>{"".join(bars)}</ol></div>' + (
-        "<p>Pick a day to see it above.</p>"
+        "<p>Pick a day to see it above. The grey part of the line under a day shows how much of "
+        "the day barklog was not listening, not when.</p>"
     )
 
 
@@ -399,7 +404,7 @@ border-top:1px solid var(--grid)}
 .days a:hover span:first-child,.days a[aria-current] span:first-child{background:var(--grid)}
 .days .bark{width:100%;background:var(--b4);border-radius:3px 3px 0 0;min-height:3px}
 .days .heard{flex:1;height:1px;background:var(--pen)}
-.days .gap{height:100%;background:var(--off)}
+.days .gap{height:100%;min-width:3px;background:var(--off)}
 .days li>span{position:absolute;bottom:0;left:0;white-space:nowrap}
 .days li>.last{left:auto;right:0}
 .top{position:absolute;top:0;left:0;right:0;border-bottom:1px solid var(--grid)}

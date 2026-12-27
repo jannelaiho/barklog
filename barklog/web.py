@@ -83,7 +83,8 @@ class PageServer(ThreadingHTTPServer):
         if self._free.acquire(blocking=False):
             try:
                 super().process_request(request, client_address)
-            except BaseException:  # no thread was started, so nothing else gives the place back
+            except Exception:  # no thread was started, so nothing else gives the place back
+                # Not for Ctrl+C: it can come after the start, and then the thread does that.
                 self._free.release()
                 raise
             return
