@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from .capture import SILENCE_WARNING_SECONDS, Window, write_wav
-from .classify import HOP, SAMPLE_RATE, Result
+from .classify import HOP, SAMPLE_RATE, SCORING, Result
 from .config import Config
 from .events import BARKING, OTHER_DOG, Bout
 from .notify import Notifier
@@ -90,6 +90,12 @@ def listen(
     """Run until the source ends or raises. Bouts are stored as they grow,
     so a crash keeps them. A power cut can lose the last half minute or so."""
     trackers = Trackers(config)
+    if calibrate and not store.start_calibration(SCORING):
+        log.warning(
+            "calibration data from another version of barklog is still stored. It scored sounds "
+            "differently, so the report will be wrong. Run `barklog calibration --clear`, also "
+            "while this is running"
+        )
     clips = (
         ClipRecorder(config.clips_dir, config.detection.min_windows)
         if config.storage.save_clips

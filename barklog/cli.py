@@ -18,7 +18,7 @@ import numpy as np
 from . import __version__
 from . import config as configuration
 from .capture import CaptureError, audio_file, list_devices, microphone
-from .classify import HOP, SAMPLE_RATE, Classifier, ModelError, download_model
+from .classify import HOP, SAMPLE_RATE, SCORING, Classifier, ModelError, download_model
 from .config import Config, ConfigError, Detection
 from .daemon import CALIBRATION_FLOOR
 from .digest import (
@@ -239,6 +239,12 @@ def cmd_calibration(args, config: Config) -> None:
     if not rows:
         print("No calibration data yet. Run `barklog run --calibrate` for a day first.")
         return
+    if store.calibration_scoring() != SCORING:
+        print(
+            "Some or all of this is from another version of barklog, which scored sounds "
+            "differently.\nThe numbers below are wrong for this version. Run `barklog calibration "
+            "--clear` and calibrate again.\n"
+        )
     if config.detection.only_own_dog:
         print("This counts every dog, not only your own.")
     print("Bouts you would have logged at each threshold:")

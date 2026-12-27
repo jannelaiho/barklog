@@ -82,8 +82,8 @@ command shows is also kept in Docker's own log until that command ends, except f
   on public Wi-Fi, can read the page and the key. If a VPN carries all traffic of this computer, the
   page may be offered on the VPN's network instead of your home network.
 - **`--calibrate`**: also stores the time, dog score and most likely sound label (such as
-  "Speech" or "Music") of every moment that looked faintly like a dog. Delete it with
-  `barklog calibration --clear`.
+  "Speech" or "Music") of every moment that looked faintly like a dog, and one number that says
+  which version of the scoring they are from. Delete it with `barklog calibration --clear`.
 - **`save_clips`**: saves audio of every bout of barking, from 2 seconds before it, up to about a minute,
   to `~/.local/share/barklog/clips`. That can include people talking. Other sounds save
   nothing by themselves, but most howls count as barking too. Clips are never deleted

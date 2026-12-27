@@ -26,15 +26,43 @@ HOP = 7_800  # 50 % overlap, so a short bark is always whole in some window
 # when there is background noise. docs/tuning.md has the numbers.
 BARK_LABEL = "Dog"
 
-# YAMNet lists cats, farm animals, birds and so on after the dogs and before music. These are
-# the ones among them that can also mean a dog.
+# Raise this when a change gives the same sound another score, so that calibration data from
+# before it can be told apart.
+SCORING = 1
+
+# YAMNet lists cats, farm animals, birds and so on after the dogs and before music. A window that
+# scores higher as one of them is no bark, except for the two kinds below.
 ANIMALS = ("Cat", "Music")
+# Names for many animals at once, which can also mean a dog.
 GROUPS = {
     "Livestock, farm animals, working animals",
     "Fowl",
     "Wild animals",
     "Bird",
     "Canidae, dogs, wolves",
+}
+# Sounds that are no voice, and animals whose voice is nothing like a bark. The model hears them in
+# rain and other steady noise, where they hid real barks. Leaving out frogs and insects kept no
+# false alarm away in the clips of docs/tuning.md. For the others that was not measured.
+NO_VOICE = {
+    "Hiss",
+    "Clip-clop",
+    "Cowbell",
+    "Bird flight, flapping wings",
+    "Rodents, rats, mice",
+    "Mouse",
+    "Patter",
+    "Insect",
+    "Cricket",
+    "Mosquito",
+    "Fly, housefly",
+    "Buzz",
+    "Bee, wasp, etc.",
+    "Frog",
+    "Croak",
+    "Snake",
+    "Rattle",
+    "Whale vocalization",
 }
 
 MODEL_URL = (
@@ -90,9 +118,12 @@ class Classifier:
         sounds: Iterable[str] = (),
         own_dog: Callable[[np.ndarray], np.ndarray] | None = None,
         floors: Mapping[str, float] | None = None,
+        other_animals: bool = True,
     ):
         """`floors` has the lowest score that matters for each kind of sound. One below it may
-        come out as 0, which saves the slow second run. Without it, every score is exact."""
+        come out as 0, which saves the slow second run. Without it, every score is exact.
+        Without `other_animals`, a window that scores higher as another animal still counts as a
+        bark. Only tools/evaluate_esc50.py asks for that, to measure what leaving them out costs."""
         from ai_edge_litert.interpreter import Interpreter
 
         path = path or model_path()
@@ -102,7 +133,8 @@ class Classifier:
             self.labels = z.read("yamnet_label_list.txt").decode().splitlines()
         self._bark = self.labels.index(BARK_LABEL)
         first, end = (self.labels.index(label) for label in ANIMALS)
-        self._others = [i for i in range(first, end) if self.labels[i] not in GROUPS]
+        others = [i for i in range(first, end) if self.labels[i] not in GROUPS | NO_VOICE]
+        self._others = others if other_animals else []
         self._sounds = {
             kind: (self._find(SOUNDS[kind].labels), self._find(SOUNDS[kind].unless))
             for kind in sounds
