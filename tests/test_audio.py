@@ -18,6 +18,7 @@ from barklog.classify import (
 )
 from barklog.config import Config
 from barklog.daemon import ClipRecorder, listen
+from barklog.denoise import denoise
 from barklog.events import Bout
 from barklog.notify import Notifier
 from barklog.store import Store
@@ -68,6 +69,63 @@ def test_logs_the_dog_and_not_the_baby(tmp_path, config, classify):
     assert store.listened(0, 1e10) == pytest.approx(70, abs=6)
 
 
+def test_hears_the_dog_through_steady_noise(config, classify):
+    clip = np.concatenate([w.samples[:HOP] for w in audio_file(FIXTURES / "dog.wav")])
+    loudest = max(np.sqrt(np.mean(w.samples**2)) for w in audio_file(FIXTURES / "dog.wav"))
+    noise = np.random.default_rng(2).normal(0, loudest * 10 ** (-5 / 20), len(clip))
+    mixed = (clip + noise).astype(np.float32)
+    windows = [
+        Window(1000 + at / SAMPLE_RATE, mixed[at : at + WINDOW])
+        for at in range(0, len(mixed) - WINDOW + 1, HOP)
+    ]
+    assert len(run(config, windows, classify).bouts(0, 1e10)) == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ({"Dog": 0.4, "Speech": 0.9}, {"Dog": 0.1}, 0.2),  # both hearings count
+        ({"Dog": 0.4, "Animal": 0.8, "Canidae, dogs, wolves": 0.8}, {"Dog": 0.4}, 0.4),
+        ({"Dog": 0.4, "Growling": 0.5}, {"Dog": 0.4}, 0.4),
+        ({"Dog": 0.4, "Pig": 0.5}, {"Dog": 0.9}, 0),  # more like another animal
+        ({"Dog": 0.4, "Pig": 0.3}, {"Dog": 0.4, "Pig": 0.9}, 0.4),
+    ],
+)
+def test_score_of_a_window(classify, monkeypatch, first, second, expected):
+    hearings = []
+    for named in (first, second):
+        scores = np.zeros(len(classify.labels), np.float32)
+        for label, score in named.items():
+            scores[classify.labels.index(label)] = score
+        hearings.append(scores)
+    monkeypatch.setattr(classify, "scores", lambda _: hearings.pop(0))
+    assert classify(np.zeros(WINDOW, np.float32)).score == pytest.approx(expected)
+
+
+def rms(samples):
+    return np.sqrt(np.mean(samples**2))
+
+
+def test_denoise_takes_steady_noise_and_leaves_the_bark():
+    noise = np.random.default_rng(0).normal(0, 0.05, WINDOW).astype(np.float32)
+    middle = slice(6000, 9000)
+    bark = np.zeros(WINDOW, np.float32)
+    t = np.arange(3000) / SAMPLE_RATE
+    bark[middle] = 0.3 * np.sin(2 * np.pi * 700 * t)
+    assert len(denoise(noise)) == WINDOW
+    assert rms(denoise(noise)) < 0.3 * rms(noise)
+    cleaned = denoise(bark + noise)
+    assert rms(cleaned[:5000]) < 0.3 * rms(noise)
+    assert rms(cleaned[middle] - bark[middle]) < 0.2 * rms(bark[middle])
+
+
+def test_denoise_leaves_silence_silent_and_a_clean_bark_as_it_was():
+    assert not denoise(np.zeros(WINDOW, np.float32)).any()
+    bark = np.zeros(WINDOW, np.float32)
+    bark[6000:9000] = np.random.default_rng(0).normal(0, 0.3, 3000)
+    assert denoise(bark) == pytest.approx(bark, abs=1e-5)
+
+
 def test_no_audio_is_written_by_default(tmp_path, config, classify):
     source = day_with_a_dog(tmp_path)
     run(config, audio_file(source), classify)
@@ -92,7 +150,8 @@ def test_calibration_rows_only_when_asked(tmp_path, config, classify):
 
 def test_bout_survives_a_crash(config, classify):
     def dies():
-        yield from list(audio_file(FIXTURES / "dog.wav", start=1000))[:4]
+        # The bark is in the last two of these five windows.
+        yield from list(audio_file(FIXTURES / "dog.wav", start=1000))[:5]
         raise CaptureError("unplugged")
 
     with pytest.raises(CaptureError):

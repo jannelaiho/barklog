@@ -86,8 +86,9 @@ All off until you set them in the [config file](config.example.toml).
 ## How it works
 
 Audio is cut into 1-second windows that overlap by half. [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet),
-Google's pretrained sound model, scores each one for 521 kinds of sound, and barklog uses
-"Dog". Barks less than 10 seconds apart are one bout. Bouts go to SQLite.
+Google's pretrained sound model, scores each one for 521 kinds of sound, once as it is
+and once with steady noise taken out. Two windows in a row that sound like a dog, and not more like
+another animal, are a bark. Barks less than 10 seconds apart are one bout. Bouts go to SQLite.
 
 Start times and durations are accurate to about a second. "Bursts" counts separate barks or
 unbroken runs of them, not every single woof.
@@ -95,13 +96,14 @@ unbroken runs of them, not every single woof.
 ## How accurate is it?
 
 On [ESC-50](https://github.com/karolpiczak/ESC-50), with default settings, it found **40 of 40**
-dog clips and raised **2 false alarms in 392** other clips (a pig and a crow).
+dog clips and raised **3 false alarms in 392** other clips (a pig, a rooster
+and a creaking door).
 
-Background noise is the weak spot. With rain 10 dB below the bark it found 24 of 40. The full
+Background noise is the weak spot. With rain 10 dB below the bark it found 33 of 40. The full
 table is in [docs/tuning.md](docs/tuning.md).
 
 On [MUSAN](https://openslr.org/17), 103 hours of speech and music but no TV sound, it raised about
-**one false alarm per 2 hours of speech** and **one per 14 hours of music**.
+**one false alarm per 9 hours of speech** and **one per 14 hours of music**.
 
 These are recordings, not a real home, so expect a real one to be harder. Real numbers will
 follow after a month of use.

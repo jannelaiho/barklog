@@ -28,9 +28,8 @@ you are done: `barklog calibration --clear`. Then `sudo systemctl start barklog`
 |---|---|
 | TV dogs | Move the microphone away from the TV. A classifier hears a real dog there. |
 | Neighbour's dog | Usually quieter, so it scores lower: raise the threshold. |
-| Single clicks, doorbell, dishes | `min_windows = 2`. Very short single barks may then be missed. |
-| Talking, radio | `min_windows = 2`, with the same drawback. See [speech and music](#speech-and-music). |
-| Crying baby, birds | Raise the threshold to 0.5 or 0.6. |
+| Talking, radio, creaking doors | Raise the threshold to 0.15 or 0.2. |
+| Other animals | Same. Sounds that score higher as another animal are left out already. |
 
 If `barklog today` shows much less listening time than expected, the microphone may switch itself
 off in a quiet room. More than 30 seconds of exact digital silence counts as not listening. Barks
@@ -43,28 +42,27 @@ If barks are missed, move the microphone closer before you lower the threshold.
 ### Dogs, noise and other sounds
 
 `tools/evaluate_esc50.py` on ESC-50: all 40 dog clips, and 392 clips of 49 other sounds
-(8 each). Each cell counts clips that reach the threshold. The default is 0.4.
+(8 each). Each cell counts clips in which barklog logs a bout. The default is 0.1. The last column
+is what barklog did before, on the same clips: one hearing, one window, threshold 0.4.
 
-| | 0.1 | 0.2 | 0.3 | **0.4** | 0.5 | 0.6 |
-|---|---|---|---|---|---|---|
-| False alarms, of 392 | 30 | 11 | 4 | **2** | 2 | 1 |
-| Dogs found, of 40 | 40 | 40 | 40 | **40** | 40 | 40 |
-| 20 dB quieter | 40 | 40 | 40 | **39** | 36 | 36 |
-| 40 dB quieter | 38 | 33 | 32 | **30** | 28 | 22 |
-| Washing machine, 20 dB below the bark | 40 | 40 | 40 | **40** | 39 | 36 |
-| Washing machine, 10 dB below | 39 | 36 | 34 | **32** | 28 | 18 |
-| Vacuum cleaner, 20 dB below | 40 | 40 | 40 | **40** | 40 | 35 |
-| Vacuum cleaner, 10 dB below | 38 | 38 | 36 | **34** | 30 | 19 |
-| Rain, 20 dB below | 40 | 38 | 38 | **38** | 32 | 22 |
-| Rain, 10 dB below | 36 | 28 | 27 | **24** | 21 | 9 |
-| White noise, 20 dB below | 39 | 39 | 38 | **37** | 35 | 28 |
-| White noise, 10 dB below | 36 | 30 | 27 | **22** | 16 | 4 |
+| | 0.05 | **0.1** | 0.15 | 0.2 | 0.3 | 0.4 | Before |
+|---|---|---|---|---|---|---|---|
+| False alarms, of 392 | 9 | **3** | 1 | 1 | 1 | 0 | 4 |
+| Dogs found, of 40 | 40 | **40** | 40 | 40 | 40 | 40 | 40 |
+| 20 dB quieter | 40 | **40** | 40 | 39 | 39 | 36 | 39 |
+| 40 dB quieter | 37 | **33** | 30 | 29 | 24 | 22 | 30 |
+| Washing machine, 20 dB below the bark | 40 | **40** | 40 | 40 | 38 | 37 | 39 |
+| Washing machine, 10 dB below | 40 | **38** | 36 | 35 | 30 | 27 | 31 |
+| Vacuum cleaner, 20 dB below | 40 | **40** | 40 | 40 | 40 | 40 | 40 |
+| Vacuum cleaner, 10 dB below | 39 | **39** | 39 | 39 | 37 | 33 | 37 |
+| Rain, 20 dB below | 39 | **39** | 39 | 39 | 38 | 36 | 38 |
+| Rain, 10 dB below | 34 | **33** | 33 | 31 | 29 | 24 | 25 |
+| White noise, 20 dB below | 38 | **38** | 38 | 38 | 37 | 34 | 38 |
+| White noise, 10 dB below | 33 | **33** | 32 | 29 | 27 | 20 | 21 |
 
-The threshold was chosen on these same clips, so treat the numbers as optimistic.
-
-YAMNet also has a "Bark" class. It looks better on clean clips, but in noise it loses out: with
-white noise 20 dB below and the same 2 false alarms, "Bark" and its close relatives found 28 of
-40 where "Dog" found 37. "Dog" may also react to growling or whining.
+Older versions of this page gave slightly different numbers for "Before", such as 2 false alarms
+and 24 dogs in rain. The clips now have a second of silence, or of the noise, around them, because
+a microphone that is always on hears that too.
 
 ### Speech and music
 
@@ -72,20 +70,45 @@ white noise 20 dB below and the same 2 false alarms, "Bark" and its close relati
 of music, played as recorded. Each cell counts bouts, as the log would show them. There should be
 none.
 
-| | 0.1 | 0.2 | 0.3 | **0.4** | 0.5 | 0.6 |
-|---|---|---|---|---|---|---|
-| Speech, false alarms per hour | 3.97 | 1.22 | 0.84 | **0.55** | 0.31 | 0.10 |
-| Speech, in all 60.4 hours | 240 | 74 | 51 | **33** | 19 | 6 |
-| Same, with `min_windows = 2` | 28 | 10 | 6 | **2** | 0 | 0 |
-| Music, false alarms per hour | 0.26 | 0.09 | 0.07 | **0.07** | 0.05 | 0.05 |
-| Music, in all 42.6 hours | 11 | 4 | 3 | **3** | 2 | 2 |
-| Same, with `min_windows = 2` | 5 | 2 | 2 | **2** | 1 | 0 |
+| | 0.05 | **0.1** | 0.15 | 0.2 | 0.3 | 0.4 | Before |
+|---|---|---|---|---|---|---|---|
+| Speech, false alarms per hour | 0.43 | **0.12** | 0.02 | 0.02 | 0.02 | 0.02 | 0.55 |
+| Speech, in all 60.4 hours | 26 | **7** | 1 | 1 | 1 | 1 | 33 |
+| Same, with `min_windows = 1` | 246 | **100** | 51 | 33 | 13 | 9 | 33 |
+| Music, false alarms per hour | 0.12 | **0.07** | 0.07 | 0.02 | 0.02 | 0.00 | 0.07 |
+| Music, in all 42.6 hours | 5 | **3** | 3 | 1 | 1 | 0 | 3 |
+| Same, with `min_windows = 1` | 15 | **6** | 4 | 3 | 1 | 1 | 3 |
 
-- The kind of speech matters a lot. At 0.4, 32 of the 33 false alarms came from 40.0 hours of US
-  government recordings, and 1 from 20.4 hours of audiobooks.
-- Nobody has listened to the false alarms. Spectrograms of nine of the thirteen that scored
-  highest in speech look like short words between pauses, not like dogs. The rest were not checked,
-  so a real dog may be among them.
-- What `min_windows = 2` costs in missed barks has not been measured, so the default is still 1.
+- The kind of speech matters a lot. All 7 false alarms came from 40.0 hours of US government
+  recordings, and none from 20.4 hours of audiobooks.
+- Nobody has listened to the false alarms, so a real dog may be among them.
 - The set has no TV sound. Speech and music stand in for it, without the dogs, effects and
   laughter that TV also has.
+
+### How a bark is recognised, and what else was tried
+
+1. Each window is scored twice, as it is and with steady noise taken out. The two "Dog" scores are
+   multiplied and the square root taken. Most false alarms do well only once.
+2. A window that scores higher as another animal, such as a pig or a cat, counts as 0.
+3. Two windows in a row have to reach the threshold. Because of that it can be low.
+
+This was chosen on other sounds than the ESC-50 table shows: 388 dog clips (every third one for the
+noise removal), 2,339 other clips and 260 noises from
+[FSD50K](https://zenodo.org/records/4060432), without any recording that ESC-50 also has. Two
+caveats:
+
+- Half of MUSAN was used for choosing too, so its table is a little optimistic. In the other half,
+  false alarms from speech went from 18 to 5.
+- Step 2 was added after a first try did poorly on the animals in ESC-50.
+
+What did less well on the FSD50K clips:
+
+- **Only a lower threshold with two windows:** more barks found, but no fewer false alarms.
+- **Only the cleaned-up sound:** better in steady noise, worse for quiet barks.
+- **Taking out noise measured over the last 10 seconds:** hardly better than within one window, and
+  it has to remember the past.
+- **A filter against low rumble:** no clear gain.
+- **Adding related classes such as "Bark" and "Growling", or subtracting "Speech":** no gain at the
+  same number of false alarms.
+- **Leaving out windows that score higher as a human sound too:** loses barks over a crying baby or
+  talking.

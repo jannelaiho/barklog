@@ -5,9 +5,12 @@ from barklog.events import BoutTracker
 
 HOP, WINDOW = 0.5, 1.0
 
+# Fixed here and not the app's defaults, so the scores below stay easy to read.
+SETTINGS = {"threshold": 0.4, "release": 0.2, "min_windows": 1}
+
 
 def run(scores, start=1000.0, **settings):
-    tracker = BoutTracker(Detection(**settings))
+    tracker = BoutTracker(Detection(**{**SETTINGS, **settings}))
     changes = []
     for i, score in enumerate(scores):
         t = start + i * HOP
@@ -52,7 +55,7 @@ def test_barks_beyond_gap_are_two_bouts():
 
 
 def test_bout_ends_as_soon_as_the_gap_has_passed():
-    tracker = BoutTracker(Detection())
+    tracker = BoutTracker(Detection(**SETTINGS))
     tracker.update(0, 1, 0.9)
     kinds = {}
     for i in range(1, 40):
@@ -67,13 +70,21 @@ def test_min_windows_drops_blips():
     assert (bout.start, bout.peak) == (1000.5, 0.9)
 
 
+def test_by_default_a_faint_sound_has_to_last_two_windows():
+    defaults = vars(Detection())
+    assert run([0.9, 0, 0.9, 0], **defaults) == []
+    assert run([0.09] * 50, **defaults) == []
+    (bout,) = ended(run([0, 0.11, 0.11, 0], **defaults))
+    assert (bout.start, bout.end) == (1000.5, 1002.0)
+
+
 def test_open_bout_is_closed_at_the_end():
     assert len(ended(run([0.9] * 5))) == 1
 
 
 @pytest.mark.parametrize("jump", [3600, -3600])
 def test_clock_jump_or_lost_audio_splits_the_bout(jump):
-    tracker = BoutTracker(Detection())
+    tracker = BoutTracker(Detection(**SETTINGS))
     changes = tracker.update(10_000, 10_001, 0.9)
     changes += tracker.update(10_000 + jump, 10_001 + jump, 0.9)
     changes += tracker.finish()

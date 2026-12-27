@@ -21,9 +21,10 @@ from barklog.cli import replay
 from barklog.config import Detection
 from barklog.events import Bout
 
-THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+THRESHOLDS = (0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6)
 KINDS = ("speech", "music")
 WORST = 15
+MIN_WINDOWS = Detection().min_windows
 
 # Start, end, bark score and the sound it was most like, as `barklog calibration` has them.
 Row = tuple[float, float, float, str]
@@ -50,7 +51,7 @@ def listen(path: Path) -> Recording:
     return Recording(path, rows)
 
 
-def bouts(recording: Recording, threshold: float, min_windows: int = 1) -> list[Bout]:
+def bouts(recording: Recording, threshold: float, min_windows: int = MIN_WINDOWS) -> list[Bout]:
     return replay(recording.rows, Detection(min_windows=min_windows), threshold)
 
 
@@ -73,6 +74,7 @@ def main(root: Path) -> None:
 def report(kind: str, recordings: list[Recording]) -> None:
     hours = sum(r.seconds for r in recordings) / 3600
     print(f"\n{kind}: {len(recordings)} recordings, {hours:.1f} hours\n")
+    print(f"min_windows = {MIN_WINDOWS}")
     print("threshold             " + "".join(f"{t:>8}" for t in THRESHOLDS))
     found = {t: [(b, r) for r in recordings for b in bouts(r, t)] for t in THRESHOLDS}
     print("false alarms          " + "".join(f"{len(found[t]):>8}" for t in THRESHOLDS))
@@ -81,8 +83,8 @@ def report(kind: str, recordings: list[Recording]) -> None:
     affected = [len({r.path for _, r in found[t]}) for t in THRESHOLDS]
     print("recordings with any   " + "".join(f"{n:>8}" for n in affected))
 
-    twice = [sum(len(bouts(r, t, min_windows=2)) for r in recordings) for t in THRESHOLDS]
-    print("if min_windows = 2    " + "".join(f"{n:>8}" for n in twice))
+    once = [sum(len(bouts(r, t, min_windows=1)) for r in recordings) for t in THRESHOLDS]
+    print("if min_windows = 1    " + "".join(f"{n:>8}" for n in once))
 
     default = Detection().threshold
     print(f"\nBy source, at {default}:")

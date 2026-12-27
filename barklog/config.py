@@ -31,9 +31,10 @@ class Audio:
 
 @dataclass
 class Detection:
-    threshold: float = 0.4  # a bark starts at or above this score
-    release: float = 0.2  # and lasts until the score drops below this one
-    min_windows: int = 1  # consecutive windows needed to start (0.5 s apart)
+    # Low, because two windows in a row are needed. docs/tuning.md has the numbers for both.
+    threshold: float = 0.1  # a bark starts at or above this score
+    release: float = 0.1  # and lasts until the score drops below this one
+    min_windows: int = 2  # consecutive windows needed to start (0.5 s apart)
     merge_gap: float = 10.0  # barks closer together than this are one bout, seconds
 
 

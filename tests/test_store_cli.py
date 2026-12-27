@@ -1,6 +1,7 @@
 import sqlite3
 import stat
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -75,7 +76,7 @@ def test_day_bounds_cover_the_whole_day():
 
 
 def test_config_defaults_and_override(home):
-    assert configuration.load().detection.threshold == 0.4
+    assert configuration.load().detection == Detection()
     path = write_config(home, "[detection]\nthreshold = 1\nmerge_gap = 5\n[audio]\ndevice = 2\n")
     config = configuration.load(path)
     assert (config.detection.threshold, config.detection.merge_gap) == (1.0, 5.0)
@@ -88,7 +89,7 @@ def test_config_defaults_and_override(home):
         "[detection]\ntreshold = 0.5\n",
         "[detekt]\nx = 1\n",
         "threshold = 0.5\n",
-        "[detection]\nthreshold = 0.1\n",  # below release
+        "[detection]\nthreshold = 0.05\n",  # below release
         "[detection]\nthreshold = '0.5'\n",
         "[storage]\nsave_clips = 1\n",
         "[notify]\nntfy_url = 'my-topic'\n",
@@ -103,6 +104,12 @@ def test_bad_config_is_refused(home, text, capsys):
     assert "barklog:" in capsys.readouterr().err
 
 
+def test_the_example_config_holds_the_defaults():
+    # install.sh copies it, so a difference would give two kinds of installation.
+    example = Path(__file__).parent.parent / "config.example.toml"
+    assert configuration.load(example) == configuration.Config()
+
+
 def test_missing_named_config_is_an_error(home):
     with pytest.raises(ConfigError):
         configuration.load(home / "nope.toml")
@@ -113,7 +120,7 @@ def test_calibration_replay_matches_thresholds():
     # Two loud barks 5 s apart, then a faint one much later.
     rows = [(0.0, 0.975, 0.8, "Bark"), (5.0, 5.975, 0.7, "Bark"), (100.0, 100.975, 0.2, "Cat")]
     rows.insert(1, (hop, hop + 0.975, 0.1, "Dog"))
-    settings = Detection()
+    settings = Detection(min_windows=1)
     assert [b.bursts for b in cli.replay(rows, settings, 0.4)] == [2]
     assert len(cli.replay(rows, settings, 0.1)) == 2
     assert len(cli.replay(rows, settings, 0.75)) == 1
@@ -121,9 +128,13 @@ def test_calibration_replay_matches_thresholds():
 
 def test_calibration_report(home, capsys):
     store = Store(configuration.Config().database)
-    store.add_calibration(1000, 1001, 0.8, "Bark")
+    # Below the default threshold on purpose: the report is how you find out it is too high.
+    store.add_calibration(1000, 1001, 0.07, "Bark")
+    store.add_calibration(1000.5, 1001.5, 0.06, "Dog")
     cli.main(["calibration"])
-    assert "sounded most like: Bark" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "  0.05  1\n  0.10  0  <- current" in out
+    assert "sounded most like: Bark" in out
     cli.main(["calibration", "--clear"])
     assert store.calibration() == []
 

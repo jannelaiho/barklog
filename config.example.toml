@@ -4,9 +4,9 @@
 device = ""            # name, part of a name, or number from `barklog devices`
 
 [detection]
-threshold = 0.4        # a bark starts at this score. Lower catches more, and more mistakes.
-release = 0.2          # a bark lasts until the score drops below this
-min_windows = 1        # 2 ignores sounds that show up in only one half-second step
+threshold = 0.1        # a bark starts at this score. Lower catches more, and more mistakes.
+release = 0.1          # a bark lasts until the score drops below this
+min_windows = 2        # half-second steps in a row a bark needs. With 1, use a threshold near 0.4.
 merge_gap = 10         # seconds of quiet that end a bout
 
 [storage]

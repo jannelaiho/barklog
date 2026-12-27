@@ -15,6 +15,7 @@ from . import config as configuration
 from .capture import CaptureError, audio_file, list_devices, microphone
 from .classify import HOP, SAMPLE_RATE, Classifier, ModelError, download_model
 from .config import Config, ConfigError, Detection
+from .daemon import CALIBRATION_FLOOR
 from .events import Bout, BoutTracker
 from .store import Store
 
@@ -119,7 +120,8 @@ def cmd_analyze(args, config: Config) -> None:
     bouts += [c.bout for c in tracker.finish()]
     print(
         f"{plural(len(bouts), 'bout')} in {span(length)}, highest score {best:.2f} "
-        f"(threshold {config.detection.threshold:.2f})"
+        f"(needs {config.detection.threshold:.2f} in "
+        f"{plural(config.detection.min_windows, 'window')} in a row)"
     )
     times = [position(bout.start, args.started) for bout in bouts]
     width = max(map(len, times), default=0)
@@ -138,11 +140,11 @@ def cmd_calibration(args, config: Config) -> None:
         print("No calibration data yet. Run `barklog run --calibrate` for a day first.")
         return
     print("Bouts you would have logged at each threshold:")
-    for threshold in (0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7):
+    for threshold in (CALIBRATION_FLOOR, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7):
         mark = "  <- current" if abs(threshold - config.detection.threshold) < 1e-6 else ""
         print(f"  {threshold:.2f}  {len(replay(rows, config.detection, threshold))}{mark}")
     print("\nCandidates, highest score first. Which of these were really your dog?")
-    candidates = sorted(replay(rows, config.detection, 0.1), key=lambda b: -b.peak)
+    candidates = sorted(replay(rows, config.detection, CALIBRATION_FLOOR), key=lambda b: -b.peak)
     for bout in candidates[:40]:
         inside = [r for r in rows if bout.start <= r[0] <= bout.end]
         label = max(inside, key=lambda r: r[2])[3]

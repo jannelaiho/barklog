@@ -4,7 +4,8 @@
     python tools/evaluate_esc50.py ESC-50
 
 Needs ffmpeg. The set is CC BY-NC, so it is not part of this repository.
-Uses every dog clip and the first 8 clips of each of the 49 other sounds.
+Uses every dog clip and the first 8 clips of each of the 49 other sounds. A clip counts when the
+app's own tracker finds a bout in it.
 """
 
 import csv
@@ -16,13 +17,22 @@ from pathlib import Path
 import numpy as np
 
 from barklog.capture import audio_file
-from barklog.classify import HOP, WINDOW, Classifier, download_model
+from barklog.classify import HOP, SAMPLE_RATE, WINDOW, Classifier, download_model
+from barklog.cli import replay
+from barklog.config import Detection
 
-THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+THRESHOLDS = (0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6)
+MIN_WINDOWS = (1, 2)
 
 
 def load(item: tuple[str, Path]) -> np.ndarray:
-    return np.concatenate([w.samples[:HOP] for w in audio_file(item[1])])
+    """The clip with a second of silence on both sides.
+
+    Many clips open right on a bark. A microphone that is always on has heard the moment before
+    it too, and without that such a bark would fall in fewer windows than it does in real use.
+    """
+    clip = np.concatenate([w.samples[:HOP] for w in audio_file(item[1])])
+    return np.pad(clip, WINDOW)
 
 
 def main(root: Path) -> None:
@@ -43,26 +53,27 @@ def main(root: Path) -> None:
             (dogs if category == "dog" else others).append((category, clip))
     print(f"{len(dogs)} dog clips, {len(others)} other clips\n")
 
-    def best(clip):
-        starts = range(0, len(clip) - WINDOW + 1, HOP)
-        return max(classify(clip[s : s + WINDOW]).score for s in starts)
+    def listen(clip):
+        rows = []
+        for s in range(0, len(clip) - WINDOW + 1, HOP):
+            result = classify(clip[s : s + WINDOW])
+            at = s / SAMPLE_RATE
+            rows.append((at, at + WINDOW / SAMPLE_RATE, result.score, result.top_label))
+        return rows
 
-    def found(clips):
-        scores = [best(clip) for clip in clips]
-        return [sum(s >= t for s in scores) for t in THRESHOLDS]
-
-    print("threshold              " + "".join(f"{t:>6}" for t in THRESHOLDS))
-    false = [(category, best(clip)) for category, clip in others]
-    show("false alarms", [sum(s >= t for _, s in false) for t in THRESHOLDS])
-
-    show("dogs found, as recorded", found([clip for _, clip in dogs]))
+    tests = {"false alarms": [clip for _, clip in others]}
+    tests["dogs found, as recorded"] = [clip for _, clip in dogs]
     for db in (20, 40):
-        show(f"  {db} dB quieter", found([clip * 10 ** (-db / 20) for _, clip in dogs]))
+        tests[f"  {db} dB quieter"] = [clip * 10 ** (-db / 20) for _, clip in dogs]
     noises = {
-        name: [clip for category, clip in others if category == name and loudness(clip) > 1e-3][:4]
+        name: [
+            clip[WINDOW:-WINDOW]
+            for category, clip in others
+            if category == name and loudness(clip) > 1e-3
+        ][:4]
         for name in ("washing_machine", "vacuum_cleaner", "rain")
     }
-    noises["white noise"] = [np.random.default_rng(0).normal(0, 1, 5 * 16000)]
+    noises["white noise"] = [np.random.default_rng(0).normal(0, 1, 5 * SAMPLE_RATE)]
     for name, clips in noises.items():
         for snr in (20, 10):
             mixed = []
@@ -70,9 +81,27 @@ def main(root: Path) -> None:
                 noise = np.resize(clips[i % len(clips)], len(dog))
                 gain = loudness(dog) / loudness(noise) * 10 ** (-snr / 20)
                 mixed.append(dog + noise * gain)
-            show(f"  {name} -{snr} dB", found(mixed))
+            tests[f"  {name} -{snr} dB"] = mixed
+    heard = {name: [listen(clip) for clip in clips] for name, clips in tests.items()}
 
-    print("\nfalse alarms at 0.4:", dict(Counter(c for c, s in false if s >= 0.4)))
+    for min_windows in MIN_WINDOWS:
+        print(f"min_windows = {min_windows}")
+        print("threshold                " + "".join(f"{t:>6}" for t in THRESHOLDS))
+        for name, clips in heard.items():
+            show(name, [sum(barks(rows, t, min_windows) for rows in clips) for t in THRESHOLDS])
+        print()
+
+    default = Detection()
+    false = Counter(
+        category
+        for (category, _), rows in zip(others, heard["false alarms"], strict=True)
+        if barks(rows, default.threshold, default.min_windows)
+    )
+    print(f"false alarms at the defaults, {default.threshold}:", dict(false))
+
+
+def barks(rows, threshold: float, min_windows: int) -> bool:
+    return bool(replay(rows, Detection(min_windows=min_windows), threshold))
 
 
 def loudness(clip: np.ndarray) -> float:
@@ -82,7 +111,7 @@ def loudness(clip: np.ndarray) -> float:
 
 
 def show(name: str, values: list[int]) -> None:
-    print(f"{name:<25}" + "".join(f"{v:>4}  " for v in values))
+    print(f"{name:<25}" + "".join(f"{v:>6}" for v in values))
 
 
 if __name__ == "__main__":

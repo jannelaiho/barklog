@@ -51,3 +51,7 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
 - 2026-12-27: a review stays valid after taking in a newer `main` only if repeating that merge gives
   exactly the same files. Comparing the text of the change without line numbers, as the blueprint
   does in 2.2, misses code moved to a similar place.
+- 2026-12-27: a bark needs two windows in a row at a low threshold, each window is scored with and
+  without its steady noise, and other animals are left out. It finds more barks in noise with fewer
+  false alarms, for up to twice the computing. The numbers and what else was tried are in
+  [tuning](tuning.md).
