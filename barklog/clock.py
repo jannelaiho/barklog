@@ -23,7 +23,7 @@ def wait_until_set() -> None:
         return
     log.warning(
         "NOT LISTENING YET: this computer has not fetched the time since it started, so barks "
-        "would be logged at wrong times. Waiting for the network."
+        "would be logged at wrong times. Waiting for it, `timedatectl` shows more."
     )
     began = reminded = time.monotonic()
     while not is_set():
@@ -33,7 +33,7 @@ def wait_until_set() -> None:
             reminded = now
             log.warning(
                 "STILL NOT LISTENING after %.0f h: the time has not been fetched. "
-                "Is the network connected?",
+                "Is the network connected, and does `timedatectl` say that NTP is active?",
                 (now - began) / 3600,
             )
     log.info("the clock is set")

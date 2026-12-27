@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from barklog import cli, clock
+from barklog import cli, clock, notify
 from barklog import config as configuration
 from barklog.capture import Window
 from barklog.classify import WINDOW, Result
@@ -90,6 +90,20 @@ def test_it_keeps_saying_that_the_network_is_missing(start_service, caplog):
     ]
 
 
+def test_nobody_is_told_that_it_is_online_during_the_wait(start_service, monkeypatch):
+    computer = Computer(network_after=600)
+    connected = []
+
+    class Recorder(notify.Notifier):
+        def __init__(self, config):
+            connected.append(computer.uptime)  # with MQTT on, this says "online"
+            super().__init__(config)
+
+    monkeypatch.setattr(notify, "Notifier", Recorder)
+    start_service(computer)
+    assert connected == [600]
+
+
 def test_stopping_during_the_wait(start_service, caplog):
     caplog.set_level(logging.INFO)
     computer = Computer(network_after=600)
@@ -109,6 +123,7 @@ def test_stopping_during_the_wait(start_service, caplog):
         (False, clock.TIME_ERROR, None, False),  # a Pi 4 after a power cut
         (False, clock.TIME_ERROR, "120\n", False),  # a Pi 5 without a battery
         (False, clock.TIME_ERROR, f"{RIGHT + 1:.0f}\n", True),  # with one, and no network
+        (False, -1, None, True),  # the system refuses to say: better to listen than wait forever
         (False, 0, None, True),  # set by something other than systemd-timesyncd
         (True, clock.TIME_ERROR, None, True),  # restarted when the network has been gone for hours
     ],
@@ -129,4 +144,5 @@ def test_when_the_clock_counts_as_set(tmp_path, monkeypatch, file, kernel, hardw
 
 @pytest.mark.skipif(clock.sys.platform != "linux", reason="only Linux has adjtimex")
 def test_the_kernel_answers():
+    # Python has no adjtimex to compare with, so this only shows that the call works.
     assert 0 <= clock._kernel_state() <= clock.TIME_ERROR
