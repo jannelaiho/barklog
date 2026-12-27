@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from barklog import cli
-from barklog.capture import BLOCK, CaptureError, audio_file, write_wav
+from barklog.capture import BLOCK, CaptureError, _Messages, _Timeline, audio_file, write_wav
 from barklog.classify import HOP, SAMPLE_RATE, WINDOW, Result
 
 HOUR = 3600 * SAMPLE_RATE
@@ -24,20 +24,21 @@ STAND_IN = """
 import sys
 
 now = 0  # in samples
+last = 0  # in milliseconds
 
 def element(name, content, size=None):
     size = (1 << 56 | len(content)).to_bytes(8, "big") if size is None else size
     sys.stdout.buffer.write(bytes.fromhex(name) + size + content)
 
 def audio(data):
-    global now
+    global now, last
     for i in range(0, len(data), 40_000):
         if now == 0:
             element("1A45DFA3", b"header")
             element("18538067", b"", b"\\x01" + b"\\xff" * 7)  # a segment of unknown length
             element("1654AE6B", b"track")
         packet = data[i : i + 40_000]
-        ms = now // 16
+        last = ms = max(last, now // 16)  # like the real one, never back in time
         element("1F43B675", b"", b"\\xff")  # a cluster of unknown length
         element("E7", max(0, ms - 7).to_bytes(5, "big"))
         element("A3", b"\\x81" + min(7, ms).to_bytes(2, "big") + b"\\x80" + packet)
@@ -502,8 +503,8 @@ def test_no_window_spans_a_gap(ffmpeg):
 
 
 def test_a_damaged_timestamp_past_the_end_is_not_believed(ffmpeg, caplog):
-    code = "lasts(20); audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 160_000))"
-    assert list(audio_file(ffmpeg(code)))[-1].end < 21
+    code = "lasts(31); audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 330_000))"
+    assert list(audio_file(ffmpeg(code)))[-1].end < 32
     assert "timestamps" in caplog.text and "is lost" not in caplog.text
 
 
@@ -519,6 +520,27 @@ def test_one_damaged_timestamp_does_not_move_the_rest(ffmpeg, capsys, caplog, lo
         out.startswith("Barked once,") and " at 08:32, quiet" in out and "1 bout in 10 min," in out
     )
     assert "timestamps" in caplog.text and "is lost" not in caplog.text
+
+
+@pytest.mark.parametrize("delay", [0.1, 1.5])
+def test_packets_that_were_only_late_are_no_loss(ffmpeg, capsys, caplog, loud_is_a_bark, delay):
+    code = bark_after(
+        f"lasts(181)\nfor _ in range(6): audio(bytes(4 * 20 * 16_000)); skip({delay}); "
+        f"audio(bytes(40_000)); skip(-{delay}); audio(bytes(4 * 9 * 16_000))"
+    )
+    recording = ffmpeg(code + "audio(bytes(4 * 2 * 16_000)); skip(1.5); audio(bytes(400))")
+    assert cli.main(["analyze", str(recording)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Barked once,") and " at 2:56 into" in out and "quiet otherwise" in out
+    assert "is lost" not in caplog.text
+
+
+def test_a_gap_in_the_second_of_two_joined_files_is_noticed(ffmpeg, caplog):
+    audio = "audio(bytes(4 * 20 * 16_000))"
+    losses = []
+    recording = ffmpeg(f"lasts(20); {audio}; {audio}; skip(12); {audio}")
+    windows = list(audio_file(recording, on_loss=lambda: losses.append(1)))
+    assert losses and windows[-1].end > 71 and "wrong time" in caplog.text
 
 
 def test_many_short_gaps_add_up(ffmpeg):
@@ -561,10 +583,16 @@ def test_errors_in_a_wav_for_ffmpeg_leave_the_times_in_doubt(tmp_path, ffmpeg, c
     assert "wrong time" in caplog.text
 
 
-def test_a_damaged_timestamp_is_not_believed_when_the_length_arrives_late(ffmpeg):
-    code = "audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(40_000))\n"
-    code += "sys.stdout.buffer.flush(); import time; time.sleep(0.3); lasts(21)"
-    assert list(audio_file(ffmpeg(code)))[-1].end < 22
+def test_a_damaged_timestamp_is_not_believed_when_the_length_arrives_late():
+    messages = _Messages()
+    line = b"[info]   Duration: 00:00:30.00, start: 0.000000\n"
+    late = threading.Timer(0.3, messages.read, [[line]])
+    late.start()
+    second = bytes(4 * SAMPLE_RATE)
+    timeline = _Timeline(messages)
+    list(timeline.blocks((i + (90_000 if i > 10 else 0), second) for i in range(30)))
+    late.join()
+    assert timeline.end == 30 * SAMPLE_RATE and timeline.contradicts
 
 
 def test_a_file_shorter_than_it_says_is_not_called_quiet(ffmpeg, capsys, loud_is_a_bark):

@@ -26,7 +26,6 @@ STALL_SECONDS = 10
 SILENCE_WARNING_SECONDS = 30
 BLOCK = 10 * SAMPLE_RATE  # how much of a file is read at a time
 TOLERANCE = 1.0  # seconds a recording may differ from its stated length without being damaged
-SMALLEST_GAP = 0.05  # seconds between two packets that are more than rounding
 
 
 class CaptureError(Exception):
@@ -163,8 +162,7 @@ def audio_file(
 
     Anything but 16 kHz mono WAV needs ffmpeg. A file without audio raises CaptureError. So does
     one that turns out to be unreadable halfway, after the windows before that point. Where the
-    file's own timestamps show a gap, the windows skip it. They go back in time only where a damaged
-    timestamp pointed too far ahead. If audio is known to be missing,
+    file's own timestamps show a gap, the windows skip it. If audio is known to be missing,
     `on_loss` is called before the windows end.
     """
     buffer = np.zeros(0, np.float32)
@@ -361,7 +359,7 @@ def _ffmpeg(
     short = 0.0
     if endless is not None and messages.length:
         short = messages.length - timeline.end / SAMPLE_RATE
-    complete = endless is not None and messages.length is not None and short < TOLERANCE
+    complete = endless is not None and messages.length is not None and abs(short) < TOLERANCE
     lost = timeline.lost
     if not messages.picture:
         lost += timeline.lead + max(0.0, short)
@@ -377,7 +375,7 @@ def _ffmpeg(
         log.warning("the timestamps in %s are damaged, so barks may show a wrong time", path)
     elif endless is not None and (endless or not complete):
         log.warning(
-            "%s does not say how long its sound should be. If the end is missing, nothing shows "
+            "%s does not say how long its sound should be. If part is missing, nothing shows "
             "that, so check that the length is right.",
             path,
         )
@@ -427,7 +425,12 @@ class _Messages:
 
 
 class _Timeline:
-    """Joins packets to blocks and puts them where their timestamps say."""
+    """Joins packets to blocks and puts them where their timestamps say.
+
+    Lost sound shows as timestamps that run ahead of the sound counted so far, and stay ahead. After
+    a late packet or a damaged timestamp the count catches up instead: ffmpeg never goes back, it
+    repeats the highest time. So each packet waits until BLOCK more samples show which it is.
+    """
 
     def __init__(self, messages: _Messages) -> None:
         self._messages = messages
@@ -435,39 +438,21 @@ class _Timeline:
         self.lead = 0.0  # seconds before the first sound
         self.lost = 0.0  # seconds in gaps after that
         self.contradicts = False  # some timestamps can't be right
+        self._ahead = 0  # how far the timestamps are known to be ahead of the count, in samples
+        self._waiting: deque[tuple[int, bytes]] = deque()  # how far each one is, and its sound
+        self._queued = 0  # samples in there
 
     def blocks(self, packets: Iterable[tuple[float, bytes]]) -> Iterator[Block]:
         parts: list[bytes] = []
-        at = size = 0
-        ahead = 0  # how many samples the gaps so far have added
-        previous = 0  # where the last packet ended by its own timestamp
-        for seconds, data in packets:
-            position = round(seconds * SAMPLE_RATE)
-            # Timestamps are rounded and can drift slowly, so only a step between two packets
-            # is a gap, but the drift has to be corrected too once it adds up.
-            step = (position - previous) / SAMPLE_RATE
-            previous = position + len(data) // 4
-            jump = position - self.end
-            if jump > SAMPLE_RATE // 2 and self._past_the_end(position):
-                self.contradicts = True
-                jump = 0
-            elif step > SMALLEST_GAP:
-                if self.end:
-                    self.lost += step
-                else:
-                    self.lead = step
-            if jump < -SAMPLE_RATE // 2 and ahead:
-                # An earlier gap was no gap: one damaged timestamp pointed too far ahead.
-                self.contradicts = True
-                jump = max(jump, -ahead)
-                self.lost = max(0.0, self.lost + jump / SAMPLE_RATE)
-            elif jump <= SAMPLE_RATE // 2:
-                jump = 0
+        at = size = shift = 0
+        for data in self._settled(packets):
+            # Small gaps and slow drift are corrected only once they add up.
+            jump = self._ahead - shift if self._ahead - shift > SAMPLE_RATE // 2 else 0
             if parts and (jump or size >= BLOCK):
                 yield at, np.frombuffer(b"".join(parts), "<f4")
                 parts, at, size = [], self.end, 0
             if jump:
-                ahead += jump
+                shift += jump
                 at = self.end = self.end + jump
             parts.append(data)
             size += len(data) // 4
@@ -475,11 +460,50 @@ class _Timeline:
         if parts:
             yield at, np.frombuffer(b"".join(parts), "<f4")
 
-    def _past_the_end(self, position: int) -> bool:
+    def _settled(self, packets: Iterable[tuple[float, bytes]]) -> Iterator[bytes]:
+        """Yield the sound of each packet, with `_ahead` right for it."""
+        count = 0
+        for seconds, data in packets:
+            self._waiting.append((round(seconds * SAMPLE_RATE) - count, data))
+            count += len(data) // 4
+            self._queued += len(data) // 4
+            while self._queued > BLOCK:
+                yield self._next()
+        while self._waiting:
+            yield self._next()
+
+    def _next(self) -> bytes:
+        if self._waiting[0][0] - self._ahead > SAMPLE_RATE // 20:  # else it is only rounding
+            self._judge([ahead for ahead, _ in self._waiting])
+        _, data = self._waiting.popleft()
+        self._queued -= len(data) // 4
+        return data
+
+    def _judge(self, ahead: list[int]) -> None:
+        half = (len(ahead) + 1) // 2
+        early, late = min(ahead[:half]), min(ahead[half:], default=0)
+        gap = min(early, late) - self._ahead
+        if gap <= SAMPLE_RATE // 20:
+            return  # a packet that was only late
+        # While timestamps stand still, the count catches up by half of what is queued.
+        catching_up = early - late > self._queued // 4
+        if catching_up or self._queued < SAMPLE_RATE or self._past_the_end(gap):
+            self.contradicts |= gap > SAMPLE_RATE // 2
+            return
+        self._ahead += gap
+        if not self.end:
+            self.lead = gap / SAMPLE_RATE
+        elif gap > SAMPLE_RATE // 10:  # less than that can be a clock that drifts
+            self.lost += gap / SAMPLE_RATE
+
+    def _past_the_end(self, gap: int) -> bool:
         # ffmpeg says the length before it sends any audio, but the other thread may lag.
         self._messages.opened.wait(timeout=10)
         length = self._messages.length
-        return length is not None and position / SAMPLE_RATE > length + TOLERANCE
+        # Of files that were joined, only the first may count in the length.
+        return length is not None and (
+            self.end / SAMPLE_RATE < length < (self.end + gap) / SAMPLE_RATE - TOLERANCE
+        )
 
 
 def _matroska(f: IO[bytes]) -> Iterator[tuple[float, bytes]]:
