@@ -23,18 +23,18 @@ jobs:
       matrix:
         # What Raspberry Pi OS ships: Bookworm has 3.11, Trixie has 3.13.
         python: ["3.11", "3.13"]
-    steps:
+    steps: &check
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: ${{ matrix.python }}
+          python-version: ${{ matrix.python || '3.13' }}
       - run: scripts/dev/setup
       - run: scripts/dev/check
 
   systems:
-    # The other systems that the README names.
+    # The other systems that the README names, and macOS below.
     name: ${{ matrix.system }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -42,9 +42,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - system: macOS
-            runner: macos-latest
-            python: "3.13"
           - system: Windows
             runner: windows-latest
             python: "3.13"
@@ -54,15 +51,16 @@ jobs:
     defaults:
       run:
         shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - run: scripts/dev/setup
-      - run: scripts/dev/check
+    steps: *check
+
+  mac:
+    # GitHub has few Macs, and some checks wait in vain for one. A pull request must be up to date with
+    # main to merge, so main then has the files that were tried here. That goes for Docker too.
+    name: macOS
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps: *check
 
   service:
     # The closest stand-in for a Raspberry Pi that GitHub has. It has no microphone.
@@ -74,6 +72,25 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/dev/check-service
+
+  docker:
+    name: ${{ matrix.system }}
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Docker
+            runner: ubuntu-latest
+          - system: Docker on ARM Linux
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/dev/check-docker
 
   report:
     # Only after a push to main. A pull request never gets a token that can write.

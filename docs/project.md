@@ -51,7 +51,9 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   exactly the same files. Comparing the text of the change without line numbers, as the blueprint
   does in 2.2, misses code moved to a similar place.
 - 2026-12-27: a pull request must pass on macOS, Windows and ARM Linux too, because the README names
-  them. `scripts/dev/flow merge` checks this. GitHub's own protection of `main` still requires only
+  them. `scripts/dev/flow merge` checks this, and since the evening also the Docker image on both kinds of
+  Linux. macOS and Docker run in pull requests only: `main` gets exactly the files that passed there, and
+  on 2026-12-27, 10 of 12 runs on `main` waited five minutes or more for a Mac, three of them in vain. GitHub's own protection of `main` still requires only
   the two x86 Linux checks, until the owner adds the others to it.
 - 2026-12-27: a bark needs two windows in a row at a low threshold, each window is scored with and
   without its steady noise, and other animals are left out. It finds more barks in noise with fewer

@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Writes a pretend microphone into a folder: ALSA plays tests/fixtures/dog.wav as if it came
+from one, and then silence. Put its asound.conf at /etc/asound.conf, and keep the folder.
+
+    scripts/dev/pretend-microphone /usr/local/share/barklog-microphone
+"""
+
+import array
+import sys
+import wave
+from pathlib import Path
+
+DOG = Path(__file__).parents[2] / "tests/fixtures/dog.wav"
+
+folder = Path(sys.argv[1])
+folder.mkdir(parents=True, exist_ok=True)
+with wave.open(str(DOG)) as w:
+    pcm = array.array("h", w.readframes(w.getnframes()))
+(folder / "dog.raw").write_bytes(array.array("f", (s / 32768 for s in pcm)).tobytes())
+(folder / "asound.conf").write_text(f"""\
+pcm.!default {{
+  type file
+  slave.pcm "null"
+  file /dev/null
+  infile {folder}/dog.raw
+  format raw
+}}
+""")

@@ -46,14 +46,9 @@ ISSUE_LABELS = (
 REVIEW_PARTS = ("Reviewer:", "Scope:", "Checked:", "Not checked:")
 
 # The jobs in .github/workflows/check.yml. Each must have passed before a merge.
-REQUIRED_CHECKS = (
-    "check (3.11)",
-    "check (3.13)",
-    "macOS",
-    "Windows",
-    "ARM Linux",
-    "service on ARM Linux",
-)
+MAIN_CHECKS = ("check (3.11)", "check (3.13)", "Windows", "ARM Linux", "service on ARM Linux")
+# These run in pull requests only. After a merge, main has the files that they have tried.
+REQUIRED_CHECKS = (*MAIN_CHECKS, "macOS", "Docker", "Docker on ARM Linux")
 
 CLEAN = "Verdict: no blocking findings"
 BLOCKING = "Verdict: blocking findings"
@@ -553,9 +548,9 @@ def broken_main_issue() -> int | None:
 
 
 def checks_state(checks: list[dict[str, Any]]) -> str:
-    """How the required checks of one commit stand: green, red, cancelled or waiting."""
+    """How the checks of one commit on main stand: green, red, cancelled or waiting."""
     ends = {check["name"]: check["conclusion"] for check in checks}
-    required = [ends.get(name) for name in REQUIRED_CHECKS]
+    required = [ends.get(name) for name in MAIN_CHECKS]
     if any(end in ("failure", "timed_out", "action_required") for end in required):
         return "red"
     if "cancelled" in required:
