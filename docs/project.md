@@ -5,7 +5,7 @@
 - **First version does:** listen with a microphone, recognise barking on the device, log each
   bout, show today and the week, and send a notification if asked to.
 - **Version 1.0 adds:** a daily digest, which is in place, and a month of real use.
-- **It leaves out on purpose:** video, accounts and cloud services. Telling dogs apart is an idea
+- **It leaves out on purpose:** video, recognising speech, accounts and cloud services. Telling dogs apart is an idea
   for later.
 - **We know it works when:** a month of logs from a real home answers the question, and the share
   of false alarms is measured and published.
@@ -69,6 +69,12 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   timestamps and barks after a damaged part got a time that was too early. barklog reads the few
   parts of it that it needs itself, so there is no new dependency. A WAV header is read by barklog
   too: Python's `wave` believes wrong lengths that a recorder leaves when it loses power.
+- 2026-12-27: barklog can also log howling, the doorbell and breaking glass, each off by default.
+  Whining was planned too, but the model can't tell it from barking, so it is not offered. The
+  numbers are in [tuning](tuning.md). Other sounds never count as barks and never turn on the barking
+  sensor in Home Assistant. A howl may be logged as both, so that turning a sound on changes nothing
+  about the barks. Clips are saved of barking only, because voices follow a doorbell. Speech is not
+  a choice and won't be.
 - 2026-12-27: the web page runs only while someone runs `barklog web`, is open to the same computer
   alone unless started with `--lan`, and always needs the random key in its link. It is not part of
   the service, because it shows when a home is empty. A page that is always on would need a lasting

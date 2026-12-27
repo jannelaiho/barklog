@@ -24,7 +24,8 @@ then starts, crashes and stops the service, without a microphone and with a pret
 
 After a change to detection or its defaults, also run `tools/evaluate_esc50.py` and
 `tools/evaluate_musan.py` before and after, and put both results in the pull request. The second
-one needs a 10 GB download and then takes a few minutes.
+one needs a 10 GB download and then takes a few minutes. For the other sounds, run
+`tools/evaluate_sounds.py`, which takes about 20 minutes.
 
 A cloud machine has no microphone and is not a Raspberry Pi. Long runs, sound pickup and heat
 can only be checked on the real device, so list them under "Not verified".

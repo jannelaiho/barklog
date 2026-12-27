@@ -110,6 +110,24 @@ def test_gaps_are_never_called_quiet(store):
     assert text(store) == f"Sat 26 Dec: Barked once, for 4 min at 13:20, {missed}"
 
 
+def test_other_sounds_are_named_and_never_counted_as_barks(store):
+    listen(store, at(0), at(10))
+    howl = Bout(at(9, 12), at(9, 12) + 5, 0.7, kind="howling")
+    store.add_bout(howl)
+    heard = "Also heard: howling once."
+    missed = "but not listening for 14 h 0 min"
+    assert text(store) == f"Sat 26 Dec: No barking, {missed}. {heard}"
+    assert text(store, now=datetime(2026, 12, 26, 10)) == f"Sat 26 Dec: No barking so far. {heard}"
+    listen(store, at(10), day_bounds(DAY)[1])
+    store.add_bout(Bout(at(13, 20), at(13, 24), 0.9))
+    store.add_bout(Bout(at(14), at(14) + 2, 0.9, kind="breaking_glass"))
+    store.add_bout(Bout(at(15), at(15) + 5, 0.9, kind="howling"))
+    heard = "Also heard: breaking glass once, howling 2×."
+    assert text(store) == f"Sat 26 Dec: Barked once, for 4 min at 13:20. {heard}"
+    facts = digest(store, DAY, MORNING)
+    assert (facts["bouts"], facts["other_sounds"]["howling"]) == (1, {"bouts": 2, "total_s": 10.0})
+
+
 def test_a_restart_is_not_a_gap(store):
     listen(store, at(0), at(10))
     listen(store, at(10) + 40, day_bounds(DAY)[1])
@@ -170,6 +188,7 @@ def test_command_gives_the_same_facts_as_json(store, capsys):
         "bouts": 2,
         "total_s": 62.0,
         "longest_s": 60.0,
+        "other_sounds": {},
         "listened_s": 12 * 3600,
         "not_listened_s": 12 * 3600,
         "text": "Sat 26 Dec: Barked 2×, longest 1 min at 11:00, but not listening for 12 h 0 min.",
@@ -296,7 +315,7 @@ def test_the_service_sends_it_even_without_a_microphone(server, home, monkeypatc
         raise cli.CaptureError("no microphone")
 
     monkeypatch.setattr(cli, "download_model", lambda: None)
-    monkeypatch.setattr(cli, "Classifier", lambda: None)
+    monkeypatch.setattr(cli, "Classifier", lambda **_: None)
     monkeypatch.setattr(cli, "microphone", unplugged)
     monkeypatch.setattr(cli.Store, "lock", lambda self: None)  # normally freed by the exit
     monkeypatch.setattr(cli.signal, "signal", lambda *args: None)

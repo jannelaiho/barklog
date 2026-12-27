@@ -14,8 +14,9 @@ import numpy as np
 from .capture import SILENCE_WARNING_SECONDS, Window, write_wav
 from .classify import HOP, SAMPLE_RATE, Result
 from .config import Config
-from .events import Bout, BoutTracker
+from .events import BARKING, Bout
 from .notify import Notifier
+from .sounds import Trackers, spoken
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -26,7 +27,9 @@ CALIBRATION_FLOOR = 0.05
 
 
 class ClipRecorder:
-    """Keeps recent audio in memory and writes one WAV per bout. Opt-in only."""
+    """Keeps recent audio in memory and writes one WAV per bout of barking. Opt-in only.
+
+    Not for other sounds: after a doorbell come voices."""
 
     BEFORE = 2.0
     LONGEST = 60.0
@@ -78,34 +81,36 @@ def listen(
 ) -> None:
     """Run until the source ends or raises. Bouts are stored as they grow,
     so a crash keeps them. A power cut can lose the last half minute or so."""
-    tracker = BoutTracker(config.detection)
+    trackers = Trackers(config)
     clips = (
         ClipRecorder(config.clips_dir, config.detection.min_windows)
         if config.storage.save_clips
         else None
     )
-    bout_id = 0
+    ids: dict[str, int] = {}  # of the open bout of each sound
     session = None
     first_seen = last_saved = last_seen = 0.0
     muted_since: float | None = None
 
     def apply(changes) -> None:
-        nonlocal bout_id
         for change in changes:
             bout = change.bout
+            recorder = clips if bout.kind == BARKING else None
             if change.kind == "started":
-                bout_id = store.add_bout(bout)
-                log.debug("barking started (score %.2f)", bout.peak)
+                ids[bout.kind] = store.add_bout(bout)
+                log.debug("%s started (score %.2f)", spoken(bout.kind), bout.peak)
                 notifier.started(bout)
-                if clips:
-                    clips.started()
+                if recorder:
+                    recorder.started()
             elif change.kind == "updated":
-                store.update_bout(bout_id, bout)
+                store.update_bout(ids[bout.kind], bout)
             else:
-                log.debug("barking ended after %.0f s, peak %.2f", bout.duration, bout.peak)
+                log.debug(
+                    "%s ended after %.0f s, peak %.2f", spoken(bout.kind), bout.duration, bout.peak
+                )
                 notifier.ended(bout)
-                if clips:
-                    clips.ended(bout)
+                if recorder:
+                    recorder.ended(bout)
 
     try:
         for window in windows:
@@ -117,7 +122,7 @@ def listen(
                 muted_since = window.start
             elif window.end - muted_since >= SILENCE_WARNING_SECONDS:
                 if session is not None:
-                    apply(tracker.finish())
+                    apply(trackers.finish())
                     store.touch_session(session, max(first_seen, muted_since))
                     session = None
                 last_seen = window.end
@@ -140,8 +145,8 @@ def listen(
                 clips.feed(window)
             if calibrate and result.score >= CALIBRATION_FLOOR:
                 store.add_calibration(window.start, window.end, result.score, result.top_label)
-            apply(tracker.update(window.start, window.end, result.score))
+            apply(trackers.update(window.start, window.end, result.scores))
     finally:
-        apply(tracker.finish())
+        apply(trackers.finish())
         if session is not None:
             store.touch_session(session, last_seen)

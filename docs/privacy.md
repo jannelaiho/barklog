@@ -17,20 +17,27 @@ rm ~/.local/share/barklog/barklog.db*
 sudo systemctl start barklog
 ```
 
-The system journal gets starts, stops and problems. Barks are not logged there, but the time of
+The system journal gets starts, stops, problems, and which other sounds are turned on. Barks and
+other sounds are not logged there, but the time of
 a problem can hint at one: for example when a push, a clip or the log itself could not be
 written, or when the warning about a silent microphone comes about 30 seconds after the last
-sound. If you run `barklog run` in a terminal yourself, it shows barks there.
+sound. If you run `barklog run` in a terminal yourself, it shows them there.
 
 ## Only if you turn it on
 
-- **ntfy, webhook, MQTT**: a message with the time and score of a bout, and over MQTT its
-  duration. Never audio. This does leave your home if the server is outside it. Topics on the
+- **`[sounds]`**: also stores each howl, ring of the doorbell or breaking glass: which of them, start,
+  end, highest score and number of bursts. `barklog web`, the daily digest and every message below
+  then include them. A log of the doorbell also shows when you had visitors or a delivery. Speech and
+  other sounds that people make are not among the choices, on purpose. What was logged stays in the
+  log after you turn a sound off, until you delete the log.
+- **ntfy, webhook, MQTT**: a message with the kind of sound, the time and the score of a bout, and
+  over MQTT its duration. Never audio. This does leave your home if the server is outside it. Topics on the
   public ntfy.sh server can be read by anyone who guesses the name, and a barking dog can hint
   that nobody is home: use a long random topic, or your own server.
 - **`digest_at`**: once a day, sends a summary of yesterday to ntfy and the webhook: the date,
   how many times it barked, and when and how long the longest bout was. If barklog missed part of the day,
-  also for how long. The webhook also gets how many seconds it barked and listened. This tells more
+  also for how long. The webhook also gets how many seconds it barked and listened. For each other sound that is
+  turned on and was heard, the digest says how many times, and the webhook also gets for how long. This tells more
   than a single push: a few of them in a row can show when your home is usually empty. Use a topic
   that nobody can guess, or your own server. The log then also stores for which days a digest was
   sent, and whether to ntfy or the webhook. If you delete the log after that time of day, the digest
@@ -51,6 +58,6 @@ sound. If you run `barklog run` in a terminal yourself, it shows barks there.
 - **`--calibrate`**: also stores the time, dog score and most likely sound label (such as
   "Speech" or "Music") of every moment that looked faintly like a dog. Delete it with
   `barklog calibration --clear`.
-- **`save_clips`**: saves audio of every bout, from 2 seconds before it, up to about a minute,
+- **`save_clips`**: saves audio of every bout of barking, but not of the other sounds, from 2 seconds before it, up to about a minute,
   to `~/.local/share/barklog/clips`. That can include people talking. Clips are never deleted
   for you. Recording people without telling them may be illegal where you live.

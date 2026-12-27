@@ -18,8 +18,17 @@ from .capture import CaptureError, audio_file, list_devices, microphone
 from .classify import HOP, SAMPLE_RATE, Classifier, ModelError, download_model
 from .config import Config, ConfigError, Detection
 from .daemon import CALIBRATION_FLOOR
-from .digest import DigestSender, clock, day_bounds, digest, recording_sentence, span
-from .events import Bout, BoutTracker
+from .digest import (
+    DigestSender,
+    also_heard,
+    clock,
+    day_bounds,
+    digest,
+    recording_sentence,
+    span,
+)
+from .events import BARKING, Bout, BoutTracker
+from .sounds import Trackers, spoken
 from .store import Store
 
 
@@ -89,7 +98,7 @@ def cmd_run(args, config: Config) -> None:
         log.setLevel(logging.DEBUG)
     config.storage.save_clips |= args.save_clips
     download_model()
-    classify = Classifier()
+    classify = Classifier(sounds=config.sounds.chosen)
     store = Store(config.database)
     store.lock()
 
@@ -102,6 +111,8 @@ def cmd_run(args, config: Config) -> None:
         notifier = Notifier(config)  # not before: it tells Home Assistant that barklog is online
         threshold = config.detection.threshold
         log.info("listening, threshold %.2f, log in %s", threshold, config.database)
+        if config.sounds.chosen:
+            log.info("also logging: %s", ", ".join(map(spoken, config.sounds.chosen)))
         if config.storage.save_clips:
             log.warning("saving audio clips to %s", config.clips_dir)
         if config.notify.digest_at:
@@ -123,10 +134,10 @@ def cmd_today(args, config: Config) -> None:
     now = datetime.now().astimezone()
     store = Store(config.database)
     since, until = day_bounds(now)
-    bouts = store.bouts(since, until)
-    print(summary(bouts, store.listened(since, until)))
-    for bout in bouts:
-        print(line(bout))
+    bouts, others = store.bouts(since, until), store.other_sounds(since, until)
+    print(summary(bouts, others, store.listened(since, until)))
+    for bout in in_order(bouts, others):
+        print(f"  {clock(bout.start)}  {details(bout, named=bool(others))}")
 
 
 def cmd_week(args, config: Config) -> None:
@@ -135,7 +146,8 @@ def cmd_week(args, config: Config) -> None:
     for days_ago in range(6, -1, -1):
         since, until = day_bounds(now - timedelta(days=days_ago))
         day = datetime.fromtimestamp(since).strftime("%a %d %b")
-        print(f"{day}  {summary(store.bouts(since, until), store.listened(since, until))}")
+        bouts, others = store.bouts(since, until), store.other_sounds(since, until)
+        print(f"{day}  {summary(bouts, others, store.listened(since, until))}")
 
 
 def cmd_digest(args, config: Config) -> None:
@@ -168,23 +180,28 @@ def cmd_web(args, config: Config) -> None:
 
 def cmd_analyze(args, config: Config) -> None:
     download_model()
-    classify = Classifier()
-    tracker = BoutTracker(config.detection)
-    bouts, best, length = [], 0.0, 0.0
+    classify = Classifier(sounds=config.sounds.chosen)
+    trackers = Trackers(config)
+    found: list[Bout] = []
+    best = length = 0.0
     losses: list[bool] = []
     windows = audio_file(args.file, on_loss=lambda: losses.append(True))
     for window in windows:
-        score = classify(window.samples).score
-        best, length = max(best, score), window.end
-        bouts += [
-            c.bout for c in tracker.update(window.start, window.end, score) if c.kind == "ended"
-        ]
-    bouts += [c.bout for c in tracker.finish()]
+        result = classify(window.samples)
+        best, length = max(best, result.score), window.end
+        changes = trackers.update(window.start, window.end, result.scores)
+        found += [c.bout for c in changes if c.kind == "ended"]
+    found += [c.bout for c in trackers.finish()]
+    bouts = [b for b in found if b.kind == BARKING]
+    others = [b for b in found if b.kind != BARKING]
     # Without a start time, "at 1:02:04" alone would read as a time of day.
     suffix = " into the recording" if args.started is None else ""
     print(
         recording_sentence(
-            bouts, lambda start: position(start, args.started) + suffix, lost=bool(losses)
+            bouts,
+            others,
+            lambda start: position(start, args.started) + suffix,
+            lost=bool(losses),
         )
     )
     print(
@@ -192,10 +209,11 @@ def cmd_analyze(args, config: Config) -> None:
         f"(needs {config.detection.threshold:.2f} in "
         f"{plural(config.detection.min_windows, 'window')} in a row)"
     )
-    times = [position(bout.start, args.started) for bout in bouts]
+    found = in_order(bouts, others)
+    times = [position(bout.start, args.started) for bout in found]
     width = max(map(len, times), default=0)
-    for at, bout in zip(times, bouts, strict=True):
-        print(f"  at {at:>{width}}  {details(bout)}")
+    for at, bout in zip(times, found, strict=True):
+        print(f"  at {at:>{width}}  {details(bout, named=bool(others))}")
 
 
 def cmd_calibration(args, config: Config) -> None:
@@ -271,12 +289,18 @@ def replay(rows, settings: Detection, threshold: float) -> list[Bout]:
     return [c.bout for c in changes if c.kind == "ended"]
 
 
-def summary(bouts: list[Bout], listened: float) -> str:
-    if not listened and not bouts:
+def in_order(bouts: list[Bout], others: list[Bout]) -> list[Bout]:
+    return sorted(bouts + others, key=lambda b: b.start)
+
+
+def summary(bouts: list[Bout], others: list[Bout], listened: float) -> str:
+    if not listened and not bouts and not others:
         return "Not listening, so no data."
     heard = f"listened for {span(listened)}"
+    if others:
+        heard += f". {also_heard(others).removesuffix('.')}"
     if not bouts:
-        return f"Quiet, {heard}."
+        return f"{'No barking' if others else 'Quiet'}, {heard}."
     total = sum(b.duration for b in bouts)
     longest = max(bouts, key=lambda b: b.duration)
     return (
@@ -285,12 +309,10 @@ def summary(bouts: list[Bout], listened: float) -> str:
     )
 
 
-def line(bout: Bout) -> str:
-    return f"  {clock(bout.start)}  {details(bout)}"
-
-
-def details(bout: Bout) -> str:
-    return f"{span(bout.duration):>9}  {plural(bout.bursts, 'burst'):>10}  peak {bout.peak:.2f}"
+def details(bout: Bout, named: bool) -> str:
+    """Barks need no name, unless something else is listed with them."""
+    text = f"{span(bout.duration):>9}  {plural(bout.bursts, 'burst'):>10}  peak {bout.peak:.2f}"
+    return f"{text}  {spoken(bout.kind)}" if named else text
 
 
 def plural(n: int, word: str) -> str:

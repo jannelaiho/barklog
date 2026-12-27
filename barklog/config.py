@@ -40,6 +40,19 @@ class Detection:
 
 
 @dataclass
+class Sounds:
+    """Other sounds to log. docs/tuning.md says how reliable each one is."""
+
+    howling: bool = False
+    doorbell: bool = False
+    breaking_glass: bool = False
+
+    @property
+    def chosen(self) -> list[str]:
+        return [f.name for f in fields(self) if getattr(self, f.name)]
+
+
+@dataclass
 class Storage:
     database: str = ""  # empty = <data dir>/barklog.db
     save_clips: bool = False
@@ -68,6 +81,7 @@ class Mqtt:
 class Config:
     audio: Audio = field(default_factory=Audio)
     detection: Detection = field(default_factory=Detection)
+    sounds: Sounds = field(default_factory=Sounds)
     storage: Storage = field(default_factory=Storage)
     notify: Notify = field(default_factory=Notify)
     mqtt: Mqtt = field(default_factory=Mqtt)

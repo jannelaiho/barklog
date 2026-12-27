@@ -1,4 +1,4 @@
-"""YAMNet wrapper: one 0.975 s window of 16 kHz mono audio in, a bark score out."""
+"""YAMNet wrapper: one 0.975 s window of 16 kHz mono audio in, scores out."""
 
 from __future__ import annotations
 
@@ -7,13 +7,16 @@ import math
 import os
 import urllib.request
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
 from .config import data_dir
 from .denoise import denoise
+from .events import BARKING
+from .sounds import SOUNDS
 
 SAMPLE_RATE = 16_000
 WINDOW = 15_600  # samples, fixed by the model
@@ -72,10 +75,15 @@ def download_model(path: Path | None = None) -> Path:
 class Result:
     score: float  # how much it is a dog, 0..1. A ranking, not a probability.
     top_label: str  # the most likely sound of all 521 classes
+    others: dict[str, float] = field(default_factory=dict)  # the same for each sound that is on
+
+    @property
+    def scores(self) -> dict[str, float]:
+        return {BARKING: self.score} | self.others
 
 
 class Classifier:
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, sounds: Iterable[str] = ()):
         from ai_edge_litert.interpreter import Interpreter
 
         path = path or model_path()
@@ -86,10 +94,17 @@ class Classifier:
         self._bark = self.labels.index(BARK_LABEL)
         first, end = (self.labels.index(label) for label in ANIMALS)
         self._others = [i for i in range(first, end) if self.labels[i] not in GROUPS]
+        self._sounds = {
+            kind: (self._find(SOUNDS[kind].labels), self._find(SOUNDS[kind].unless))
+            for kind in sounds
+        }
         self._model = Interpreter(model_path=str(path), num_threads=1)
         self._model.allocate_tensors()
         self._input = self._model.get_input_details()[0]["index"]
         self._output = self._model.get_output_details()[0]["index"]
+
+    def _find(self, names: Iterable[str]) -> list[int]:
+        return [self.labels.index(name) for name in names]
 
     def scores(self, window: np.ndarray) -> np.ndarray:
         self._model.set_tensor(self._input, window.astype(np.float32, copy=False))
@@ -97,13 +112,24 @@ class Classifier:
         return self._model.get_tensor(self._output)[0]
 
     def __call__(self, window: np.ndarray) -> Result:
-        scores = self.scores(window)
-        return Result(self._dog(window, scores), self.labels[int(scores.argmax())])
+        """Everything is heard twice: as it is and without steady noise. A bark does well both
+        times. Most other sounds do well at most once."""
+        first = self.scores(window)
+        top = self.labels[int(first.argmax())]
+        second: np.ndarray | None = None
 
-    def _dog(self, window: np.ndarray, scores: np.ndarray) -> float:
-        """How much it is a dog, heard twice: as it is and without steady noise. A bark does well
-        both times. Most other sounds do well at most once."""
-        dog = float(scores[self._bark])
-        if scores[self._others].max() > dog:
-            return 0.0  # a hen or a cat also sounds a little like a dog, but more like itself
-        return math.sqrt(dog * float(self.scores(denoise(window))[self._bark]))
+        def score(labels: list[int], unless: list[int]) -> float:
+            nonlocal second
+            once = float(first[labels].max())
+            # A hen or a cat also sounds a little like a dog, but more like itself.
+            if unless and first[unless].max() > once:
+                return 0.0
+            if second is None:  # not before it is needed, because this is the slow part
+                second = self.scores(denoise(window))
+            return math.sqrt(once * float(second[labels].max()))
+
+        return Result(
+            score([self._bark], self._others),
+            top,
+            {kind: score(*labels) for kind, labels in self._sounds.items()},
+        )

@@ -93,6 +93,54 @@ none.
 - The set has no TV sound. Speech and music stand in for it, without the dogs, effects and
   laughter that TV also has.
 
+### Other sounds
+
+`tools/evaluate_sounds.py` on ESC-50 (2,000 clips), 3,930 clips from
+[FSD50K](https://zenodo.org/records/4060432) and the 103 hours of MUSAN. Each cell counts clips in
+which barklog logs a bout of that sound, and for MUSAN it counts bouts. barklog uses 0.1, and there
+is no setting for it.
+
+| | 0.05 | **0.1** | 0.15 | 0.2 | 0.3 | 0.4 |
+|---|---|---|---|---|---|---|
+| **Howling**, found of 32 | 26 | **24** | 22 | 17 | 14 | 13 |
+| False alarms, of 3,873 FSD50K clips | 39 | **11** | 8 | 6 | 4 | 2 |
+| False alarms, of 2,000 ESC-50 clips | 17 | **9** | 7 | 3 | 1 | 0 |
+| False alarms in 103 hours of speech and music | 0 | **0** | 0 | 0 | 0 | 0 |
+| **Doorbell**, found of 144 | 69 | **50** | 39 | 33 | 24 | 23 |
+| False alarms, of 3,786 FSD50K clips | 45 | **15** | 5 | 2 | 2 | 0 |
+| False alarms, of 2,000 ESC-50 clips | 3 | **2** | 1 | 1 | 0 | 0 |
+| False alarms in 103 hours of speech and music | 13 | **2** | 2 | 1 | 0 | 0 |
+| **Breaking glass**, found of 240 in FSD50K | 120 | **114** | 109 | 106 | 97 | 83 |
+| Found of 40 in ESC-50 | 24 | **23** | 23 | 23 | 21 | 20 |
+| False alarms, of 3,690 FSD50K clips | 29 | **20** | 15 | 12 | 11 | 9 |
+| False alarms, of 1,960 ESC-50 clips | 0 | **0** | 0 | 0 | 0 | 0 |
+| False alarms in 103 hours of speech and music | 0 | **0** | 0 | 0 | 0 | 0 |
+| **Whining**, found of 25, not offered | 13 | **6** | 1 | 0 | 0 | 0 |
+| False alarms, of 3,873 FSD50K clips | 116 | **39** | 4 | 0 | 0 | 0 |
+
+- **Howling:** false alarms come from roosters, barks, sirens and crying. 31 of the 32 howls are logged
+  as barking too. The 32 come from a few dogs only, several clips from each.
+- **Doorbell:** it hears some kinds of bell and not others, so try yours. Other bells, telephones and
+  single notes of music set it off.
+- **Breaking glass:** if a window sounds more like dishes, cutlery, coins or keys, it doesn't count.
+  Some of them still set it off.
+- **Whining** is left out. The score is as high for barking: 31 of the 39 false alarms are barks. 17 of
+  the 25 whines are logged as barking already.
+- FSD50K has more bells, dishes, alarms and dogs in it here than a home would, to make it hard. So its
+  counts say what sets barklog off, not how often that happens.
+- FSD50K has no label for howling or whining. Those clips were picked by their title and
+  description, and nobody has listened to them.
+- The settings were chosen on the same FSD50K clips, so those numbers are a little optimistic. MUSAN was
+  not used for choosing.
+- Quieter sounds and background noise were not measured for these three.
+
+A sound is recognised like a bark: heard twice, with two windows in a row. What did less well:
+
+- **One window instead of two:** finds more of all three, with several times the false alarms.
+- **Adding "Ding" to the doorbell:** finds many more, but far too much else sets it off.
+- **Adding "Glass" or "Breaking" to breaking glass:** at least twice the false alarms.
+- **For whining, only windows where it scores higher than "Bark":** hardly any whines are left.
+
 ### How a bark is recognised, and what else was tried
 
 1. Each window is scored twice, as it is and with steady noise taken out. The two "Dog" scores are

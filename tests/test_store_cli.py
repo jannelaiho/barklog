@@ -2,6 +2,7 @@ import sqlite3
 import stat
 import sys
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from barklog import cli
 from barklog import config as configuration
 from barklog.config import ConfigError, Detection
 from barklog.events import Bout
+from barklog.sounds import SOUNDS
 from barklog.store import Store, StoreError
 
 
@@ -37,6 +39,95 @@ def test_store_round_trip_and_private_file(home):
     assert store.bouts(101, 200) == []
     if sys.platform != "win32":  # there, access follows the folder, and the mode says nothing
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+OLD_LOG = """
+CREATE TABLE bouts (
+    id INTEGER PRIMARY KEY,
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    peak REAL NOT NULL,
+    bursts INTEGER NOT NULL
+);
+CREATE INDEX bouts_start ON bouts (start);
+CREATE TABLE sessions (id INTEGER PRIMARY KEY, start REAL NOT NULL, end REAL NOT NULL);
+INSERT INTO bouts VALUES (1, 100, 102, 0.5, 3), (2, 200, 260, 0.9, 1);
+INSERT INTO sessions VALUES (1, 0, 300);
+"""
+
+
+def old_log(path):
+    """As barklog made it before it knew other sounds."""
+    db = sqlite3.connect(path)
+    db.executescript(OLD_LOG)
+    return db
+
+
+def test_an_old_log_keeps_its_barks_and_takes_other_sounds(home):
+    old_log(home / "log.db").close()
+    barks = [Bout(100, 102, 0.5, 3), Bout(200, 260, 0.9, 1)]
+    for _ in range(2):  # also when it is opened again
+        store = Store(home / "log.db")
+        assert store.bouts(0, 1000) == barks and store.other_sounds(0, 1000) == []
+        assert store.listened(0, 1000) == 300
+        store.close()
+    store = Store(home / "log.db")
+    howl = Bout(150, 155, 0.4, kind="howling")
+    store.add_bout(howl)
+    assert store.bouts(0, 1000) == barks and store.other_sounds(0, 1000) == [howl]
+
+
+def test_an_old_barklog_can_still_write_to_a_new_log(home):
+    # The service keeps running the old version until it restarts.
+    db = old_log(home / "log.db")
+    store = Store(home / "log.db")
+    db.execute("INSERT INTO bouts (start, end, peak, bursts) VALUES (400, 401, 0.6, 1)")
+    db.commit()
+    assert store.bouts(300, 1000) == [Bout(400, 401, 0.6)]
+
+
+def test_two_programs_may_open_an_old_log_at_the_same_time(home, monkeypatch):
+    old_log(home / "log.db").close()
+
+    class Slower(sqlite3.Connection):
+        """Always comes second: another barklog changes the log just before it does."""
+
+        def execute(self, sql, *args):
+            if sql == "BEGIN IMMEDIATE":
+                monkeypatch.undo()
+                Store(home / "log.db").close()
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, factory=Slower))
+    store = Store(home / "log.db")
+    assert type(store.db) is Slower
+    assert len(store.bouts(0, 1000)) == 2
+
+
+def test_other_sounds_are_off_and_each_has_a_setting(home):
+    assert configuration.load().sounds.chosen == []
+    text = "[sounds]\n" + "".join(f"{kind} = true\n" for kind in SOUNDS)
+    assert configuration.load(write_config(home, text)).sounds.chosen == list(SOUNDS)
+    with pytest.raises(ConfigError):
+        configuration.load(write_config(home, "[sounds]\nspeech = true\n"))
+
+
+def test_today_and_week_name_other_sounds(home, capsys):
+    store = Store(configuration.Config().database)
+    midnight, _ = cli.day_bounds(datetime.now())
+    store.touch_session(store.start_session(midnight), midnight + 7200)
+    store.add_bout(Bout(midnight + 660, midnight + 662, 0.4, kind="breaking_glass"))
+    cli.main(["today"])
+    first, glass = capsys.readouterr().out.splitlines()
+    assert first == "No barking, listened for 2 h 0 min. Also heard: breaking glass once."
+    assert glass.startswith("  00:11 ") and glass.endswith("  breaking glass")
+    store.add_bout(Bout(midnight + 600, midnight + 850, 0.9, 12))
+    cli.main(["today"])
+    first, bark, glass = capsys.readouterr().out.splitlines()
+    assert first.startswith("Barked 1×, ") and first.endswith("Also heard: breaking glass once.")
+    assert bark.endswith("  barking") and glass.endswith("  breaking glass")
+    cli.main(["week"])
+    assert "Also heard: breaking glass once." in capsys.readouterr().out.splitlines()[-1]
 
 
 def test_listened_is_clipped_to_the_range(home):

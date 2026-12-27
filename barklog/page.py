@@ -1,18 +1,20 @@
 """The page of `barklog web`: the numbers behind each view, and the HTML that shows them.
 
-Only dates and numbers from the log go into the page, never text that someone else wrote.
+Only dates, numbers and the names of sounds from the log go into the page.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from .digest import LONGEST_BOUT, SMALLEST_GAP, bouts_within, clock, day_bounds, sentence, span
-from .events import Bout
+from .events import BARKING, Bout
+from .sounds import spoken
 from .store import Store
 
 DAYS = 28  # four of each weekday
@@ -132,6 +134,8 @@ def page(store: Store, day: date, now: datetime, lan: bool) -> str:
     since, until = day_bounds(day)
     until = min(until, moment)
     bouts = bouts_within(store.bouts(since - LONGEST_BOUT, until), since, until)
+    others = bouts_within(store.other_sounds(since - LONGEST_BOUT, until), since, until)
+    everything = sorted(bouts + others, key=lambda b: b.start)
     listening = store.listening(since, until)
 
     first, _ = day_bounds(today - timedelta(days=DAYS - 1))
@@ -140,7 +144,7 @@ def page(store: Store, day: date, now: datetime, lan: bool) -> str:
     totals = day_totals(*month, today, moment)
 
     heard = seconds(listening)
-    text = sentence(bouts, heard, until - since - heard, day == today)
+    text = html.escape(sentence(bouts, others, heard, until - since - heard, day == today))
     text = re.sub(r"(\d) (s|min|h)\b", "\\1&nbsp;\\2", text)  # no line break inside "8 s"
     who = (
         "Anyone on your network who has the link can open this page while "
@@ -156,9 +160,9 @@ def page(store: Store, day: date, now: datetime, lan: bool) -> str:
 <h1>{text}</h1>{hint}</header>
 <main>
 <section aria-labelledby="day"><h2 id="day">The day, hour by hour</h2>
-{day_view(day_rows(bouts, listening, day, moment))}
-{KEY}
-{day_list(bouts, gaps(listening, since, until))}</section>
+{day_view(day_rows(everything, listening, day, moment))}
+{key(bool(others))}
+{day_list(everything, gaps(listening, since, until))}</section>
 <section aria-labelledby="days"><h2 id="days">Times it barked each day, last four weeks</h2>
 {days_view(totals, day)}</section>
 <section aria-labelledby="hours"><h2 id="hours">When it usually barks, last four weeks</h2>
@@ -208,6 +212,11 @@ def between(start: float, end: float) -> str:
     return f"{clock(start)} to {clock(end)}"
 
 
+def name(bout: Bout) -> str:
+    # Escaped, because it comes from a file and a newer barklog may know other sounds.
+    return html.escape(spoken(bout.kind).capitalize())
+
+
 def day_view(rows: list[Row]) -> str:
     lines = []
     for row in rows:
@@ -216,9 +225,10 @@ def day_view(rows: list[Row]) -> str:
             tip = f"Not listening {between(*whole)}"
             marks.append(f'<i class="gap" style="{place(a, b, row)}" data-tip="{tip}"></i>')
         for part, bout in row.bouts:
-            tip = f"Barking at {clock(bout.start)} for {span(bout.duration)}"
+            tip = f"{name(bout)} at {clock(bout.start)} for {span(bout.duration)}"
+            mark = "bark" if bout.kind == BARKING else "other"
             style = place(part.start, part.end, row)
-            marks.append(f'<i class="bark" style="{style}" data-tip="{tip}"></i>')
+            marks.append(f'<i class="{mark}" style="{style}" data-tip="{tip}"></i>')
         lines.append(f"<li><span>{clock(row.start)}</span><div>{''.join(marks)}</div></li>")
     ticks = "".join(f"<span>{m}</span>" for m in ("0 min", "15", "30", "45"))
     # Read aloud, the list below says the same in fewer words.
@@ -229,7 +239,7 @@ def day_view(rows: list[Row]) -> str:
 
 def day_list(bouts: list[Bout], missing: list[Span]) -> str:
     entries = [
-        (b.start, b.end, f"Barking, {b.bursts} {'burst' if b.bursts == 1 else 'bursts'}")
+        (b.start, b.end, f"{name(b)}, {b.bursts} {'burst' if b.bursts == 1 else 'bursts'}")
         for b in bouts
     ] + [(start, end, "Not listening") for start, end in missing]
     if not entries:
@@ -325,16 +335,20 @@ def hours_view(totals: dict[tuple[int, int], HourTotal]) -> str:
     )
 
 
-KEY = """<ul class="key"><li><i class="bark"></i>Barking</li>
+def key(others: bool) -> str:
+    other = '<li><i class="other"></i>Another sound</li>' if others else ""
+    return f"""<ul class="key"><li><i class="bark"></i>Barking</li>{other}
 <li><i class="heard"></i>Quiet</li><li><i class="gap"></i>Not listening</li></ul>"""
 
+
 # Like the paper of a chart recorder: a pen line while it listens, ink where it barks, and no line
-# where it was off. The three marks mean the same in every view.
+# where it was off. These marks mean the same in every view. Other
+# sounds are lower and in another colour, so that they show on top of a bark at the same time.
 STYLE = """
 :root{--paper:#f4f8f4;--grid:#c9dfd2;--text:#1b2b24;--soft:#50645a;--pen:#7d9a8b;--off:#c5cec8;
---b1:#aaa3e6;--b2:#8a80da;--b3:#665ac9;--b4:#4034b5}
+--b1:#aaa3e6;--b2:#8a80da;--b3:#665ac9;--b4:#4034b5;--other:#c4660a}
 @media(prefers-color-scheme:dark){:root{--paper:#12201b;--grid:#264037;--text:#ddebe3;
---soft:#9db3a8;--pen:#5f7f70;--off:#46554d;--b1:#4f479c;--b2:#7268cc;--b3:#9a91ee;--b4:#c9c4ff}}
+--soft:#9db3a8;--pen:#5f7f70;--off:#46554d;--b1:#4f479c;--b2:#7268cc;--b3:#9a91ee;--b4:#c9c4ff;--other:#f09a3e}}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:46rem;padding:1rem 1rem 3rem;background:var(--paper);
 color:var(--text);font:1rem/1.5 "Avenir Next",Avenir,"Segoe UI",Roboto,"Noto Sans",sans-serif}
@@ -360,11 +374,13 @@ background:linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/25% 100%}
 .day .heard{top:50%;height:1px;background:var(--pen)}
 .day .gap{top:3px;bottom:3px;background:var(--off)}
 .day .bark{top:2px;bottom:2px;min-width:3px;border-radius:1px;background:var(--b4)}
-.day .bark::after{content:"";position:absolute;inset:-2px -8px}
+.day .other{top:55%;bottom:2px;min-width:3px;border-radius:1px;background:var(--other)}
+.day .bark::after,.day .other::after{content:"";position:absolute;inset:-2px -8px}
 .ticks{display:grid;grid-template-columns:repeat(4,1fr);margin:.25rem 0 0 3rem}
 .key{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;margin:1rem 0}
 .key li{display:flex;align-items:center;gap:.4rem}
 .key i{width:1.1rem;height:.9rem;border-radius:1px;background:var(--b4)}
+.key .other{height:.5rem;background:var(--other)}
 .key .heard{height:1px;background:var(--pen)}
 .key .gap{background:var(--off)}
 summary{cursor:pointer;padding:.5rem 0}

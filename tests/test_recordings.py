@@ -65,7 +65,7 @@ def loud_is_a_bark(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(cli, "download_model", lambda: None)
     monkeypatch.setattr(
-        cli, "Classifier", lambda: lambda samples: Result(float(samples.max() > 0.5), "Dog")
+        cli, "Classifier", lambda **_: lambda samples: Result(float(samples.max() > 0.5), "Dog")
     )
 
 

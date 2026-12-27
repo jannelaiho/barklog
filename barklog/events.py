@@ -1,4 +1,4 @@
-"""Turns a stream of per-window bark scores into bouts. Pure logic, no I/O."""
+"""Turns a stream of per-window scores for one kind of sound into bouts. Pure logic, no I/O."""
 
 from __future__ import annotations
 
@@ -6,15 +6,18 @@ from dataclasses import dataclass
 
 from .config import Detection
 
+BARKING = "barking"
+
 
 @dataclass
 class Bout:
-    """A run of barking. Times are Unix seconds, accurate to about one window."""
+    """A run of barking or of another sound. Times are Unix seconds, accurate to about a window."""
 
     start: float
     end: float
     peak: float
     bursts: int = 1  # separate barks, or unbroken runs of them
+    kind: str = BARKING
 
     @property
     def duration(self) -> float:
@@ -28,8 +31,9 @@ class Change:
 
 
 class BoutTracker:
-    def __init__(self, settings: Detection):
+    def __init__(self, settings: Detection, kind: str = BARKING):
         self.settings = settings
+        self.kind = kind
         self.bout: Bout | None = None
         self._barking = False
         self._pending: list[tuple[float, float, float]] = []
@@ -83,7 +87,7 @@ class BoutTracker:
             self._extend(self.bout, end, peak)
             self.bout.bursts += 1
             return changes + [Change("updated", self.bout)]
-        self.bout = Bout(first, end, peak)
+        self.bout = Bout(first, end, peak, kind=self.kind)
         return changes + [Change("started", self.bout)]
 
     @staticmethod

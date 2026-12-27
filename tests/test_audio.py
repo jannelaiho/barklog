@@ -23,6 +23,7 @@ from barklog.daemon import ClipRecorder, listen
 from barklog.denoise import denoise
 from barklog.events import Bout
 from barklog.notify import Notifier
+from barklog.sounds import SOUNDS
 from barklog.store import Store
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -83,6 +84,13 @@ def test_hears_the_dog_through_steady_noise(config, classify):
     assert len(run(config, windows, classify).bouts(0, 1e10)) == 1
 
 
+def labelled(classify, named):
+    scores = np.zeros(len(classify.labels), np.float32)
+    for label, score in named.items():
+        scores[classify.labels.index(label)] = score
+    return scores
+
+
 @pytest.mark.parametrize(
     ("first", "second", "expected"),
     [
@@ -94,14 +102,89 @@ def test_hears_the_dog_through_steady_noise(config, classify):
     ],
 )
 def test_score_of_a_window(classify, monkeypatch, first, second, expected):
-    hearings = []
-    for named in (first, second):
-        scores = np.zeros(len(classify.labels), np.float32)
-        for label, score in named.items():
-            scores[classify.labels.index(label)] = score
-        hearings.append(scores)
+    hearings = [labelled(classify, first), labelled(classify, second)]
     monkeypatch.setattr(classify, "scores", lambda _: hearings.pop(0))
     assert classify(np.zeros(WINDOW, np.float32)).score == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ({"Howl": 0.4, "Pig": 0.9}, {"Howl": 0.1}, {"howling": 0.2}),
+        ({"Ding-dong": 0.4}, {"Doorbell": 0.4}, {"doorbell": 0.4}),
+        ({"Shatter": 0.4, "Chink, clink": 0.3}, {"Shatter": 0.4}, {"breaking_glass": 0.4}),
+        ({"Shatter": 0.4, "Chink, clink": 0.5}, {"Shatter": 0.4}, {}),  # just the dishes
+        ({"Speech": 0.9, "Whimper": 0.9}, {"Speech": 0.9, "Whimper": 0.9}, {}),
+    ],
+)
+def test_scores_of_other_sounds(classify, monkeypatch, first, second, expected):
+    everything = Classifier(sounds=SOUNDS)
+    hearings = [labelled(classify, first), labelled(classify, second)]
+    monkeypatch.setattr(everything, "scores", lambda _: hearings.pop(0))
+    scores = everything(np.zeros(WINDOW, np.float32)).scores
+    assert scores == pytest.approx({"barking": 0} | dict.fromkeys(SOUNDS, 0) | expected)
+
+
+def test_other_sounds_change_nothing_about_barks(classify):
+    everything = Classifier(sounds=SOUNDS)
+    for name in ("dog", "baby"):
+        for window in audio_file(FIXTURES / f"{name}.wav"):
+            assert everything(window.samples).score == classify(window.samples).score
+            assert classify(window.samples).others == {}
+
+
+def scripted(*scores):
+    """Windows and a classifier that hears `scores` in them, one for each window."""
+    windows = [
+        Window(1000 + i * 0.5, np.full(WINDOW, 0.01, np.float32)) for i in range(len(scores))
+    ]
+    results = iter([Result(s.get("barking", 0), "", {"howling": s["howling"]}) for s in scores])
+    return windows, lambda _: next(results)
+
+
+def test_two_sounds_at_once_are_two_bouts(config):
+    config.sounds.howling = True
+    config.storage.save_clips = True
+    quiet, howl, both, bark = (
+        {"howling": h, "barking": b} for h, b in ((0, 0), (0.5, 0), (0.6, 0.9), (0, 0.8))
+    )
+    timeline = [quiet, howl, howl, both, both, both, bark, bark, quiet]
+    windows, hears = scripted(*timeline)
+    store = run(config, windows, hears)
+    assert store.other_sounds(0, 1e10) == [Bout(1000.5, 1003.475, 0.6, kind="howling")]
+    assert store.bouts(0, 1e10) == [Bout(1001.5, 1004.475, 0.9)]
+    assert len(list(config.clips_dir.iterdir())) == 1  # of the barking
+
+
+def test_other_sounds_never_save_audio(config):
+    config.sounds.howling = True
+    config.storage.save_clips = True
+    windows, hears = scripted(*[{"howling": 0.9}] * 5)
+    assert len(run(config, windows, hears).other_sounds(0, 1e10)) == 1
+    assert not config.clips_dir.exists()
+
+
+def test_the_threshold_for_barks_is_not_used_for_other_sounds(config):
+    config.sounds.howling = True
+    config.detection.threshold = config.detection.release = 0.9
+    windows, hears = scripted(*[{"howling": 0.2, "barking": 0.2}] * 5)
+    store = run(config, windows, hears)
+    assert len(store.other_sounds(0, 1e10)) == 1 and store.bouts(0, 1e10) == []
+
+
+def test_analyze_names_the_sounds_that_are_on(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "config.toml"
+    path.write_text("[sounds]\nhowling = true\n")
+    windows, hears = scripted(*[{"howling": 0.9}] * 5)
+    asked = []
+    monkeypatch.setattr(cli, "download_model", lambda: None)
+    monkeypatch.setattr(cli, "Classifier", lambda sounds: asked.extend(sounds) or hears)
+    monkeypatch.setattr(cli, "audio_file", lambda *_, **__: windows)
+    assert cli.main(["--config", str(path), "analyze", "x.wav"]) == 0
+    sentence, facts, howl = capsys.readouterr().out.splitlines()
+    assert asked == ["howling"]
+    assert sentence == "No barking. Also heard: howling once." and facts.startswith("0 bouts")
+    assert howl.endswith("  howling")
 
 
 def rms(samples):

@@ -1,6 +1,6 @@
 """Optional outputs: ntfy, webhook and MQTT. All off unless configured.
 
-Only timestamps, durations and scores are ever sent. Audio never reaches this module.
+Only the kind of sound, times, durations and scores are ever sent. Audio never reaches this module.
 """
 
 from __future__ import annotations
@@ -17,7 +17,8 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from .config import Config, Mqtt
-from .events import Bout
+from .events import BARKING, Bout
+from .sounds import SOUNDS, spoken
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,12 @@ _opener = urllib.request.build_opener(_NoRedirect)
 
 
 def payload(event: str, bout: Bout) -> dict:
-    data = {"event": event, "start": iso(bout.start), "peak": round(bout.peak, 3)}
+    data = {
+        "event": event,
+        "sound": bout.kind,
+        "start": iso(bout.start),
+        "peak": round(bout.peak, 3),
+    }
     if event == "bout_ended":
         data |= {
             "end": iso(bout.end),
@@ -43,6 +49,12 @@ def payload(event: str, bout: Bout) -> dict:
             "bursts": bout.bursts,
         }
     return data
+
+
+def push_text(data: dict) -> str:
+    sound, clock = data["sound"], datetime.fromisoformat(data["start"]).strftime("%H:%M")
+    started = "" if sound in SOUNDS and SOUNDS[sound].moment else " started"
+    return f"{spoken(sound).capitalize()}{started} at {clock}"
 
 
 def iso(t: float) -> str:
@@ -54,7 +66,7 @@ class Notifier:
 
     def __init__(self, config: Config, mqtt: bool = True):
         self.config = config.notify
-        self._last_push: float | None = None
+        self._last_push: dict[str, float] = {}
         self._queue: queue.Queue = queue.Queue(maxsize=100)
         self._mqtt = MqttPublisher(config.mqtt) if mqtt and config.mqtt.host else None
         self._worker = None
@@ -68,9 +80,11 @@ class Notifier:
         if not self._worker:
             return
         now = time.monotonic()
-        if self._last_push is not None and now - self._last_push < self.config.min_interval:
+        # Each sound on its own, or a bark would hide the breaking glass after it.
+        last = self._last_push.get(bout.kind)
+        if last is not None and now - last < self.config.min_interval:
             return
-        self._last_push = now
+        self._last_push[bout.kind] = now
         try:
             self._queue.put_nowait(payload("bout_started", bout))
         except queue.Full:
@@ -102,11 +116,7 @@ class Notifier:
 
     def request(self, target: str, data: dict) -> urllib.request.Request:
         if target == "ntfy":
-            if data["event"] == "digest":
-                text = data["text"]
-            else:
-                clock = datetime.fromisoformat(data["start"]).strftime("%H:%M")
-                text = f"Barking started at {clock}"
+            text = data["text"] if data["event"] == "digest" else push_text(data)
             return urllib.request.Request(
                 self.config.ntfy_url,
                 data=text.encode(),
@@ -161,7 +171,7 @@ def _host(request: urllib.request.Request) -> str:
 
 
 class MqttPublisher:
-    """Publishes <topic>/event (JSON), <topic>/state (ON/OFF) and <topic>/status."""
+    """Publishes <topic>/event (JSON), <topic>/state (ON during barking) and <topic>/status."""
 
     def __init__(self, config: Mqtt):
         try:
@@ -200,9 +210,10 @@ class MqttPublisher:
             )
 
     def publish(self, event: str, bout: Bout) -> None:
-        self._state = "ON" if event == "bout_started" else "OFF"
         topic = self.config.topic
-        self._client.publish(f"{topic}/state", self._state, retain=True)
+        if bout.kind == BARKING:
+            self._state = "ON" if event == "bout_started" else "OFF"
+            self._client.publish(f"{topic}/state", self._state, retain=True)
         self._client.publish(f"{topic}/event", json.dumps(payload(event, bout)))
 
     def close(self) -> None:

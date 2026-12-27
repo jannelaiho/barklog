@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from .events import Bout
+from .events import BARKING, Bout
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bouts (
@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS bouts (
     start REAL NOT NULL,
     end REAL NOT NULL,
     peak REAL NOT NULL,
-    bursts INTEGER NOT NULL
+    bursts INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'barking'
 );
 CREATE INDEX IF NOT EXISTS bouts_start ON bouts (start);
 
@@ -58,6 +59,23 @@ class Store:
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.execute("PRAGMA synchronous = NORMAL")
         self.db.executescript(SCHEMA)
+        self._add_kind()
+
+    def _add_kind(self) -> None:
+        """Older logs lack this column, and everything in them is barking."""
+
+        def missing() -> bool:
+            columns = self.db.execute("PRAGMA table_info(bouts)")
+            return "kind" not in [name for _, name, *_ in columns]
+
+        if not missing():
+            return
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if missing():  # still, now that no other barklog can be adding it
+                self.db.execute(
+                    f"ALTER TABLE bouts ADD COLUMN kind TEXT NOT NULL DEFAULT '{BARKING}'"
+                )
 
     def close(self) -> None:
         self.db.close()
@@ -88,8 +106,8 @@ class Store:
 
     def add_bout(self, bout: Bout) -> int:
         cursor = self.db.execute(
-            "INSERT INTO bouts (start, end, peak, bursts) VALUES (?, ?, ?, ?)",
-            (bout.start, bout.end, bout.peak, bout.bursts),
+            "INSERT INTO bouts (start, end, peak, bursts, kind) VALUES (?, ?, ?, ?, ?)",
+            (bout.start, bout.end, bout.peak, bout.bursts, bout.kind),
         )
         return cursor.lastrowid or 0
 
@@ -100,10 +118,17 @@ class Store:
         )
 
     def bouts(self, since: float, until: float) -> list[Bout]:
+        """Barking only, so that no other sound is ever counted as a bark."""
+        return self._bouts("kind = ?", since, until)
+
+    def other_sounds(self, since: float, until: float) -> list[Bout]:
+        return self._bouts("kind != ?", since, until)
+
+    def _bouts(self, which: str, since: float, until: float) -> list[Bout]:
         rows = self.db.execute(
-            "SELECT start, end, peak, bursts FROM bouts"
-            " WHERE start >= ? AND start < ? ORDER BY start",
-            (since, until),
+            "SELECT start, end, peak, bursts, kind FROM bouts"
+            f" WHERE {which} AND start >= ? AND start < ? ORDER BY start",
+            (BARKING, since, until),
         )
         return [Bout(*row) for row in rows]
 

@@ -9,9 +9,14 @@ release = 0.1          # a bark lasts until the score drops below this
 min_windows = 2        # half-second steps in a row a bark needs. With 1, use a threshold near 0.4.
 merge_gap = 10         # seconds of quiet that end a bout
 
+[sounds]               # other sounds to log. docs/tuning.md says how reliable each one is.
+howling = false
+doorbell = false       # hears only some bells, and the log then shows when you had visitors
+breaking_glass = false
+
 [storage]
 database = ""          # default ~/.local/share/barklog/barklog.db
-save_clips = false     # true saves AUDIO of every bout. Read docs/privacy.md first.
+save_clips = false     # true saves AUDIO of every bout of barking. Read docs/privacy.md first.
 clips_dir = ""         # default ~/.local/share/barklog/clips
 
 [notify]

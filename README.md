@@ -109,17 +109,46 @@ Only the same computer can open it. On a Pi without a screen, or to see it on yo
 which has a random key in it. Think about who you give it to: the page shows when your home may be
 empty. The connection is not encrypted, so don't use `--lan` on a network you don't trust. It works until you press Ctrl+C, and the next time the key is a new one.
 
+## Other sounds
+
+barklog can also log howling, the doorbell and breaking glass. All three are off until you turn
+them on in the [config file](config.example.toml):
+
+```
+[sounds]
+howling = true
+```
+
+They then show up by name, and never count as barks:
+
+```
+$ barklog today
+Barked 1×, 40 s in total, longest 40 s at 16:47, listened for 8 h 41 min. Also heard: howling once.
+  13:20        12 s     2 bursts  peak 0.42  howling
+  16:47        40 s     6 bursts  peak 0.80  barking
+```
+
+A howl is nearly always logged as barking too. On public recordings barklog found 24 of 32 howls, but
+only 50 of 144 doorbells and about half of the breaking glass, so **don't use it as an alarm**. False
+alarms were rare: none for howling and breaking glass in 103 hours of speech and music, and two for
+the doorbell. [Tuning](docs/tuning.md#other-sounds) has all the numbers. To find out if it knows
+your doorbell, turn that on, record the bell with your phone and run `barklog analyze` on it.
+
+Whining is not on the list, because the model can't tell it from barking. Much of it is logged as
+barking. barklog has no setting for speech, and won't get one.
+
 ## Notifications
 
 All off until you set them in the [config file](config.example.toml).
 
-- **ntfy** and **webhook**: a push when a bout starts, at most one per 15 minutes.
+- **ntfy** and **webhook**: a push when a bout starts, at most one per 15 minutes for each kind of
+  sound.
 - **Daily digest**: set `digest_at = "08:00"` to also get yesterday in one sentence, by ntfy and
   webhook: "Sat 26 Dec: Barked 3×, longest 4 min 10 s at 13:20, quiet otherwise." If barklog was
   not listening for part of the day, it says for how long. If the server can't be
   reached or refuses the message, it is tried again until midnight. If it is unclear whether the
   message arrived, it is not sent again, so that you never get it twice.
-- **MQTT**: each bout, while the broker is reachable, as JSON on `barklog/event` and as ON/OFF on `barklog/state`. Home
+- **MQTT**: each bout, while the broker is reachable, as JSON on `barklog/event`, and barking also as ON/OFF on `barklog/state`. Home
   Assistant finds the sensor by itself. Install with `pip install '.[mqtt]'`; `install.sh`
   already includes it.
 

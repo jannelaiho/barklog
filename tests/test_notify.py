@@ -1,8 +1,10 @@
 import json
 import socket
 import threading
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import paho.mqtt.client as mqtt
 import pytest
 
 from barklog import notify
@@ -54,7 +56,41 @@ def test_push_and_rate_limit(server):
     assert (ntfy_path, hook_path) == ("/topic", "/hook")
     assert text.startswith(b"Barking started at ")
     assert json.loads(body)["event"] == "bout_started"
-    assert set(json.loads(body)) == {"event", "start", "peak"}
+    assert set(json.loads(body)) == {"event", "sound", "start", "peak"}
+
+
+def test_a_push_names_the_sound_and_none_hides_another(server):
+    notifier = Notifier(config_for(server))
+    for kind in ("barking", "howling", "breaking_glass", "howling"):
+        notifier.started(Bout(NOW, NOW + 1, 0.8, kind=kind))
+    notifier.close()
+    clock = datetime.fromtimestamp(NOW).strftime("%H:%M")
+    texts = [body.decode() for path, body in server.received if path == "/topic"]
+    assert texts == [
+        f"Barking started at {clock}",
+        f"Howling started at {clock}",
+        f"Breaking glass at {clock}",
+    ]
+    sounds = [json.loads(body)["sound"] for path, body in server.received if path == "/hook"]
+    assert sounds == ["barking", "howling", "breaking_glass"]
+
+
+def test_the_barking_sensor_ignores_other_sounds(monkeypatch):
+    config = Config()
+    config.mqtt.host = "broker.invalid"
+    sent = []
+    monkeypatch.setattr(mqtt.Client, "connect_async", lambda *_: None)
+    monkeypatch.setattr(mqtt.Client, "loop_start", lambda _: None)
+    monkeypatch.setattr(mqtt.Client, "publish", lambda _, *a, **__: sent.append(a))
+    notifier = Notifier(config)
+    bark, bell = Bout(NOW, NOW + 60, 0.8), Bout(NOW + 5, NOW + 6, 0.8, kind="doorbell")
+    notifier.started(bark)
+    notifier.started(bell)
+    notifier.ended(bell)
+    notifier.ended(bark)
+    assert [text for topic, text in sent if topic == "barklog/state"] == ["ON", "OFF"]
+    events = [json.loads(text) for topic, text in sent if topic == "barklog/event"]
+    assert [e["sound"] for e in events] == ["barking", "doorbell", "doorbell", "barking"]
 
 
 def test_no_rate_limit_when_zero(server):

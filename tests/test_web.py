@@ -97,6 +97,19 @@ def test_day_rows_split_a_bout_and_a_gap_at_the_hour():
     assert missing == {11: [(at(11, 30), at(12))], 12: [(at(12), at(12, 15))]}
 
 
+def test_another_sound_is_marked_and_listed_but_is_no_bark(store):
+    listen(store, *day_bounds(DAY))
+    before = page(store, DAY, NOW, lan=False)
+    assert "Another sound" not in before
+    store.add_bout(Bout(at(9, 30), at(9, 30) + 5, 0.9, kind="howling"))
+    store.add_bout(Bout(at(10), at(10) + 1, 0.9, kind="<b>newer"))
+    html = page(store, DAY, NOW, lan=False)
+    assert (count(html, "other"), count(html, "bark")) == (2, 0)
+    assert "No barking. Also heard: " in html and "howling once" in html
+    assert "Howling at 09:30 for 5 s" in html and "<td>Howling, 1 burst</td>" in html
+    assert "Another sound" in html and "<b>newer" not in html
+
+
 def test_the_rest_of_today_is_neither_quiet_nor_a_gap():
     rows = day_rows([], [(at(0), at(8, 30))], DAY, at(8, 30))
     assert not any(row.gaps for row in rows)
