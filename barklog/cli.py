@@ -286,9 +286,12 @@ def barks_in(folder: Path, classify: Classifier, threshold: float) -> list[np.nd
     """The scores of every window with barking, for each recording that has any. In order of
     name, which for saved clips is the order of time."""
     try:
-        files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
+        inside = sorted(p for p in folder.iterdir() if not p.name.startswith("."))
     except OSError as e:
         raise LearningError(f"cannot read the folder {folder}: {e.strerror}") from e
+    files = [p for p in inside if p.is_file()]
+    if len(files) < len(inside):
+        print(f"Leaving out the folders inside {folder}.")
     print(f"Listening to {plural(len(files), 'recording')} in {folder}.", flush=True)
     found = []
     for path in files:

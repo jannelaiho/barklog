@@ -9,3 +9,7 @@ dist/
 *.db-*
 *.tflite
 .env
+
+# Recordings from a home, see docs/own-dog.md
+/clips/
+/dogs/

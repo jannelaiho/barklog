@@ -185,6 +185,7 @@ taken for your own:
 - The last table and the rows with 60 and 20 seconds use random picks. Another run of them came out up to
   14 percentage points different for a single number, and mostly within 5.
 - Only the default threshold was measured.
+- Few DogSpeak dogs have much barking to learn from. The row with 20 seconds has 164 and 126 pairs there.
 - The settings were chosen on the same recordings, so the numbers are a little optimistic.
 
 It works on YAMNet's 521 scores for each window, with one weight for each score. The last 8

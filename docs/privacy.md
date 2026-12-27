@@ -52,7 +52,7 @@ command shows is also kept in Docker's own log until that command ends, except f
   and no speech can be made from them. The recordings are yours to delete. Saving them in the first place is `save_clips`, below.
 - **`only_own_dog`**: other dogs are stored as "another dog", with the same facts as a bout of barking.
   Without the setting they are stored too, as barking. `barklog web`, `today`, `week` and
-  `barklog digest` show them. No push, MQTT message or daily digest that is sent mentions them. They get no
+  `barklog digest` show them. No push, webhook, MQTT message or daily digest that is sent mentions them. They get no
   clips of their own, but one that barks within about 10 seconds of your dog can be heard in the clip of yours.
 - **ntfy, webhook, MQTT**: a message with the kind of sound, the time and the score of a bout, and
   over MQTT its duration. Never audio. This does leave your home if the server is outside it. Topics on the

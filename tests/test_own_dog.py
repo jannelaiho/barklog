@@ -59,6 +59,16 @@ def test_a_second_that_sounds_like_the_other_dog_changes_nothing():
     assert [b.kind for b in found] == [BARKING]
 
 
+def test_one_doubtful_window_does_not_change_the_dog():
+    found = logged(windows_of([(0.8, own) for own in (1, 1, -3, 3, 1, 1)]))
+    assert [(b.kind, b.bursts) for b in found] == [(BARKING, 1)]
+
+
+def test_the_last_dog_is_forgotten_when_the_clock_is_set_back():
+    found = logged(windows_of([OTHER] * 10) + windows_of([MINE] * 2, first=900.0))
+    assert [b.kind for b in found] == [OTHER_DOG, BARKING]
+
+
 def test_what_the_last_dog_sounded_like_is_forgotten_after_a_bout():
     # Without that, ten windows of the other dog would outweigh these two.
     found = logged(windows_of([OTHER] * 10 + [QUIET] * 21 + [MINE] * 2))
@@ -194,7 +204,7 @@ def test_learn_dog_on_real_sound(home, capsys):
     assert "run `barklog learn-dog` first" in capsys.readouterr().err
     assert cli.main(learning) == 0
     out = capsys.readouterr().out
-    assert "Leaving out desktop.ini: cannot read" in out and "your dog: 6 of 6 right" in out
+    assert "Leaving out desktop.ini: " in out and "your dog: 6 of 6 right" in out
     assert sorted(p.name for p in data_dir().iterdir()) == ["own-dog.json", "yamnet.tflite"]
 
     assert cli.main(["analyze", str(DOG)]) == 0

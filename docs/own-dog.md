@@ -68,7 +68,8 @@ heard in a clip of your dog, if it barks within about 10 seconds. `barklog analy
 you can try it on a recording first. What was logged before stays as it was.
 
 If both dogs bark within a few seconds, all of it may be logged as one of them. It takes a few seconds
-of barking to change its mind.
+of barking to change its mind. If the second dog is quieter, it is logged even below `threshold`, as long as
+there was no pause and it stays above `release`.
 
 ## 4. Delete the recordings
 
@@ -87,10 +88,11 @@ and `dogs/others`, and run:
 docker compose run --rm -v "$PWD/dogs:/dogs:ro" barklog learn-dog --mine /dogs/mine --others /dogs/others
 ```
 
-If it says "Permission denied", run `chmod -R a+rX dogs` first: the container runs as user 1000. Then set
+If it says "Permission denied", run `sudo chown -R 1000 dogs` first: the container runs as user 1000.
+Anybody else then needs `sudo` to change or delete that folder. Then set
 `only_own_dog = true` in `docker/config/config.toml` and run `docker compose restart`.
 
-The originals in the volume have to be deleted separately:
-`docker compose exec barklog rm -r /data/barklog/clips`. What barklog learned is in
+Afterwards there are recordings in three places. Delete the folders `clips` and `dogs`, and the originals in
+the volume: `docker compose exec barklog rm -r /data/barklog/clips`. What barklog learned is in
 `/data/barklog/own-dog.json`, and `rm` in the same way deletes that. These commands have not been
 tried yet.
