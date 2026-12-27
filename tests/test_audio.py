@@ -169,9 +169,11 @@ def test_gap_in_listening_starts_a_new_session(config):
 
 def test_analyze(tmp_path, capsys, classify):
     assert cli.main(["analyze", str(FIXTURES / "dog.wav")]) == 0
-    assert capsys.readouterr().out.startswith("1 bout in 5 s")
+    sentence, facts, _ = capsys.readouterr().out.splitlines()
+    assert sentence.startswith("Barked once, for ") and facts.startswith("1 bout in 5 s")
     assert cli.main(["analyze", str(FIXTURES / "baby.wav")]) == 0
-    assert capsys.readouterr().out.startswith("0 bouts")
+    sentence, facts = capsys.readouterr().out.splitlines()
+    assert sentence == "Quiet for the whole recording." and facts.startswith("0 bouts")
     assert cli.main(["analyze", str(tmp_path / "missing.wav")]) == 1
 
 

@@ -17,7 +17,7 @@ from .capture import CaptureError, audio_file, list_devices, microphone
 from .classify import HOP, SAMPLE_RATE, Classifier, ModelError, download_model
 from .config import Config, ConfigError, Detection
 from .daemon import CALIBRATION_FLOOR
-from .digest import DigestSender, clock, day_bounds, digest, span
+from .digest import DigestSender, clock, day_bounds, digest, recording_sentence, span
 from .events import Bout, BoutTracker
 from .store import Store
 
@@ -149,6 +149,9 @@ def cmd_analyze(args, config: Config) -> None:
             c.bout for c in tracker.update(window.start, window.end, score) if c.kind == "ended"
         ]
     bouts += [c.bout for c in tracker.finish()]
+    # Without a start time, "at 1:02:04" alone would read as a time of day.
+    suffix = " into the recording" if args.started is None else ""
+    print(recording_sentence(bouts, lambda start: position(start, args.started) + suffix))
     print(
         f"{plural(len(bouts), 'bout')} in {span(length)}, highest score {best:.2f} "
         f"(needs {config.detection.threshold:.2f} in "

@@ -101,7 +101,9 @@ def test_analyze_a_long_recording(tmp_path, capsys, loud_is_a_bark):
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    first, *bouts = capsys.readouterr().out.splitlines()
+    sentence, first, *bouts = capsys.readouterr().out.splitlines()
+    assert sentence.startswith("Barked 2×, longest ")
+    assert sentence.endswith(" into the recording, quiet otherwise.")
     assert first.startswith("2 bouts in 1 h 2 min")
     assert [b.split()[:2] for b in bouts] == [["at", "0:58"], ["at", "1:02:04"]]
     assert bouts[0].index("peak") == bouts[1].index("peak")
@@ -113,8 +115,38 @@ def test_started_shows_clock_times_also_past_midnight(tmp_path, capsys, loud_is_
     barks = (90 * SAMPLE_RATE, HOUR)
     path = recording_with_barks(tmp_path / "night.wav", HOUR + BLOCK, *barks)
     assert cli.main(["analyze", str(path), "--started", "23:05"]) == 0
-    bouts = capsys.readouterr().out.splitlines()[1:]
+    bouts = capsys.readouterr().out.splitlines()[2:]
     assert [b.split()[:2] for b in bouts] == [["at", "23:06"], ["at", "00:04"]]
+
+
+@pytest.mark.parametrize(
+    ("started", "at"),
+    [(["--started", "08:30"], "09:30"), ([], "1:00:29 into the recording")],
+)
+def test_one_sentence_sums_up_the_recording(tmp_path, capsys, loud_is_a_bark, started, at):
+    # The second bout, of two barks 3 seconds apart, is the longest.
+    barks = (90 * SAMPLE_RATE, HOUR + 30 * SAMPLE_RATE, HOUR + 33 * SAMPLE_RATE)
+    path = recording_with_barks(tmp_path / "day.wav", HOUR + 5 * BLOCK, *barks)
+    assert cli.main(["analyze", str(path), *started]) == 0
+    sentence, _, _, longest = capsys.readouterr().out.splitlines()
+    length = " ".join(longest.split()[2:4])
+    assert sentence == f"Barked 2×, longest {length} at {at}, quiet otherwise."
+
+
+def test_a_single_bark_in_a_recording(tmp_path, capsys, loud_is_a_bark):
+    path = recording_with_barks(tmp_path / "day.wav", 12 * BLOCK, 90 * SAMPLE_RATE)
+    assert cli.main(["analyze", str(path), "--started", "08:30"]) == 0
+    sentence = capsys.readouterr().out.splitlines()[0]
+    assert sentence.startswith("Barked once, for ")
+    assert sentence.endswith(" at 08:31, quiet otherwise.")
+
+
+@pytest.mark.parametrize("started", [[], ["--started", "08:30"]])
+def test_a_quiet_recording_says_nothing_about_the_day(tmp_path, capsys, loud_is_a_bark, started):
+    path = recording_with_barks(tmp_path / "quiet.wav", 2 * BLOCK)
+    assert cli.main(["analyze", str(path), *started]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "Quiet for the whole recording." and len(out) == 2
 
 
 @pytest.mark.parametrize("text", ["25:00", "8.30", "noon", ""])

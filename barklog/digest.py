@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
@@ -56,13 +57,22 @@ def sentence(bouts: list[Bout], listened: float, gap: float, so_far: bool) -> st
         if missed:
             return f"Quiet while listening, but {missed}."
         return "Quiet so far." if so_far else "Quiet all day."
+    return f"{barked(bouts, clock)}, {f'but {missed}' if missed else 'quiet otherwise'}."
+
+
+def recording_sentence(bouts: list[Bout], when: Callable[[float], str]) -> str:
+    """About a recording only: nothing is known about the rest of the day."""
+    if not bouts:
+        return "Quiet for the whole recording."
+    return f"{barked(bouts, when)}, quiet otherwise."
+
+
+def barked(bouts: list[Bout], when: Callable[[float], str]) -> str:
     longest = max(bouts, key=lambda b: b.duration)
-    length, at = span(longest.duration), clock(longest.start)
+    length, at = span(longest.duration), when(longest.start)
     if len(bouts) == 1:
-        barked = f"Barked once, for {length} at {at}"
-    else:
-        barked = f"Barked {len(bouts)}×, longest {length} at {at}"
-    return f"{barked}, {f'but {missed}' if missed else 'quiet otherwise'}."
+        return f"Barked once, for {length} at {at}"
+    return f"Barked {len(bouts)}×, longest {length} at {at}"
 
 
 class DigestSender:
