@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import http.client
 import re
 import socket
@@ -11,7 +13,7 @@ from barklog import cli, web
 from barklog.config import Config
 from barklog.digest import day_bounds
 from barklog.events import Bout
-from barklog.page import DAYS, HourTotal, day_rows, day_totals, hour_totals, level, page
+from barklog.page import DAYS, HourTotal, day_rows, day_totals, hour_totals, level, no_barks, page
 from barklog.store import Store
 from barklog.web import LOCAL, PageServer, WebError, chosen_day, lan_address
 
@@ -102,9 +104,9 @@ def test_day_totals_count_a_bout_over_midnight_on_both_days():
     bouts = [Bout(midnight - 60, midnight + 120, 0.9), Bout(at(9), at(9) + 30, 0.9)]
     totals = day_totals(bouts, [(midnight, at(12))], DAY, NOW.timestamp())
     assert len(totals) == DAYS and totals[-1].day == DAY
-    assert [(t.bouts, t.barked, t.listened) for t in totals[-2:]] == [
-        (1, 60, 0),
-        (2, 150, 12 * 3600),
+    assert [(t.bouts, t.barked, t.listened, t.missed) for t in totals[-2:]] == [
+        (1, 60, 0, midnight - day_bounds(DAY - timedelta(days=1))[0]),
+        (2, 150, 12 * 3600, 12 * 3600),
     ]
 
 
@@ -112,9 +114,10 @@ def test_hour_totals_add_up_the_same_weekday():
     before = DAY - timedelta(days=7)
     bouts = [Bout(at(9, 50, d), at(10, 5, d), 0.9) for d in (before, DAY)]
     listening = [(at(9, 0, before), at(10, 30, before)), (at(9), at(10, 30))]
-    totals = hour_totals(bouts, listening, DAY, NOW.timestamp())
-    assert totals[5, 9] == HourTotal(barked=1200, listened=7200)
-    assert totals[5, 10] == HourTotal(barked=600, listened=3600)
+    totals = hour_totals(bouts, listening, DAY, at(10, 45))
+    assert totals[5, 9] == HourTotal(barked=1200, listened=7200, missed=2 * 3600)
+    # An hour a week, the last one only up to now.
+    assert totals[5, 10] == HourTotal(barked=600, listened=3600, missed=2.75 * 3600)
     assert totals[5, 9].minutes_per_hour == 10
     assert sum(t.barked for t in totals.values()) == 1800
 
@@ -147,14 +150,46 @@ def test_page_tells_quiet_barking_and_not_listening_apart(store):
     store.add_bout(Bout(at(9, 12), at(9, 12) + 250, 0.7, 12))
     html = page(store, DAY, NOW, lan=False)
     assert "Barked once, for 4&nbsp;min 10&nbsp;s at 09:12" in html
-    assert "<td>09:12</td><td>4 min 10 s</td><td>12</td>" in html
+    assert "<td>09:12</td><td>4 min 10 s</td><td>Barking, 12 bursts</td>" in html
+    assert "<td>12:00</td><td>12 h 0 min</td><td>Not listening</td>" in html
     # The day: 1 bout, 20 hours without listening. Below: 1 day and 1 hour with barking, 3 hours
-    # and 0 days quiet, and the other 27 days and 164 hours without listening.
+    # quiet, and the other 27 days and 164 hours without listening.
     assert count(html, "bark") == 1 + 1 + 1
     assert count(html, "gap") == 20 + 27 + 164
     assert count(html, "heard") == 24 + 0 + 3
     assert "Sat 26 Dec: Barked once, 4 min 10 s in all, listened for 4 h 0 min" in html
     assert "Sat 09:00 to 10:00: barked 4 min 10 s in 1 h 0 min of listening" in html
+
+
+@pytest.mark.parametrize(
+    ("listened", "missed", "mark"),
+    [
+        (86400, 0, '<i class="heard"></i>'),
+        (86360, 40, '<i class="heard"></i>'),  # a restart
+        (28800, 57600, '<i class="gap" style="width:66.7%"></i><i class="heard"></i>'),
+        (40, 86360, '<i class="gap" style="width:100%"></i>'),
+        (0, 86400, '<i class="gap" style="width:100%"></i>'),
+    ],
+)
+def test_a_little_listening_is_not_a_quiet_day(listened, missed, mark):
+    assert no_barks(listened, missed) == mark
+
+
+def test_an_hour_of_the_week_needs_half_an_hour_of_listening(store):
+    listen(store, at(8, 31), at(9, 30))
+    html = page(store, DAY, NOW, lan=False)
+    hours = dict(re.findall(r'data-tip="Sat (\d\d):[^"]*"><i class="(\w+)"', html))
+    assert (hours["08"], hours["09"], hours["10"]) == ("gap", "heard", "gap")
+
+
+def test_a_day_label_at_the_right_edge_stays_inside(store):
+    monday = datetime(2026, 12, 28, 8)
+    assert '<span class="last">28 Dec</span>' in page(store, monday.date(), monday, lan=False)
+
+
+def test_a_log_that_stopped_long_ago_is_not_called_empty(store):
+    listen(store, at(8) - 90 * 86400, at(12) - 90 * 86400)
+    assert "Nothing is logged yet" not in page(store, DAY, NOW, lan=False)
 
 
 def test_an_empty_log_says_how_to_start(store):
@@ -169,16 +204,60 @@ def test_page_loads_nothing_and_its_script_is_the_allowed_one(server):
     assert not re.findall(r"https?://|//\w", html)
     assert set(re.findall(r"(?:src|href)=\"([^?\"]*)", html)) == {"data:,", ""}
     policy = answer.headers["Content-Security-Policy"]
-    assert "default-src 'none'" in policy and "script-src 'sha256-" in policy
+    assert "default-src 'none'" in policy and "frame-ancestors 'none'" in policy
+    script = re.findall(r"<script>(.*?)</script>", html, re.S)[0]
+    allowed = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    assert f"script-src 'sha256-{allowed}'" in policy
     assert answer.headers["Cache-Control"] == "no-store"
     assert answer.headers["Referrer-Policy"] == "no-referrer"
 
 
 def test_nothing_without_the_key(server, store):
     listen(store, *day_bounds(date.today() - timedelta(days=1)))
-    for path in ("/", "/wrong/", f"/{server.key}", f"/{server.key[:-1]}/", "/?day=2026-12-26"):
+    for path in (
+        "/",
+        "/wrong/",
+        f"/{server.key[:-1]}/",
+        f"/x/{server.key}/",
+        "/?day=2026-12-26",
+    ):
         answer, body = get(server, path)
         assert answer.status == 404 and "hour by hour" not in body and server.key not in body
+
+
+def test_a_malformed_request_gets_the_same_answer(server, caplog):
+    with socket.create_connection(server.server_address, timeout=5) as connection:
+        connection.sendall(b"GET http://[ HTTP/1.0\r\n\r\n")
+        assert b" 404 " in connection.recv(100)
+    assert caplog.text == ""
+
+
+def test_the_link_works_without_its_last_slash(server):
+    assert get(server, f"/{server.key}?day=2026-12-26")[0].status == 200
+
+
+def test_a_browser_that_hangs_up_is_no_error(server, caplog, capfd):
+    for error in (ConnectionResetError(), ValueError("real fault")):
+        try:
+            raise error
+        except (ConnectionError, ValueError):
+            server.handle_error(None, ("192.168.1.7", 1))
+    assert caplog.text.count("could not answer") == 1 and "real fault" in caplog.text
+    assert "192.168.1.7" not in caplog.text + "".join(capfd.readouterr())
+
+
+def test_too_many_connections_are_turned_away(server, caplog):
+    held = [socket.create_connection(server.server_address) for _ in range(server.MOST_AT_ONCE)]
+    for _ in range(2):
+        with socket.create_connection(server.server_address, timeout=5) as one_more:
+            assert one_more.recv(1) == b""
+    assert caplog.text.count("too many connections") == 1
+    for connection in held:
+        connection.close()
+    deadline = time.monotonic() + 5
+    while server._free._value < server.MOST_AT_ONCE and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert get(server, f"/{server.key}/")[0].status == 200
 
 
 def test_the_key_is_new_each_time(server):
@@ -213,7 +292,7 @@ def test_command_prints_the_link(monkeypatch, capsys, flags, address):
     assert ("Anyone on this network" in out) == bool(flags)
 
 
-@pytest.mark.parametrize("address", ["8.8.8.8", None])
+@pytest.mark.parametrize("address", ["8.8.8.8", "100.64.0.9", None])
 def test_lan_refuses_a_public_address_and_no_network(monkeypatch, address):
     class Probe(socket.socket):
         def connect(self, _):
@@ -224,7 +303,7 @@ def test_lan_refuses_a_public_address_and_no_network(monkeypatch, address):
             return (address, 1)
 
     monkeypatch.setattr(web.socket, "socket", Probe)
-    with pytest.raises(WebError, match="internet" if address else "not on a network"):
+    with pytest.raises(WebError, match="not safe" if address else "not on a network"):
         lan_address()
 
 

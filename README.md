@@ -100,7 +100,8 @@ ExecStart=/home/you/.local/share/barklog/venv/bin/barklog run
 
 (Made-up data.) `barklog web` prints a link to a page with three views: the day hour by hour, how many times your
 dog barked on each of the last 28 days, and at which hours it usually barks. Hours when barklog was
-not listening are grey, so they don't look like quiet ones.
+not listening are grey, so they don't look like quiet ones. A day with only some listening is
+partly grey, and an hour of the week is grey until barklog has listened to half an hour of it.
 
 Only the same computer can open it. On a Pi without a screen, or to see it on your phone, run
 `barklog web --lan`. Then any device on your network can open the page, but only with the link,

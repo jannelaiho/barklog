@@ -17,6 +17,7 @@ from .store import Store
 
 DAYS = 28  # four of each weekday
 HOUR = 3600
+ENOUGH = HOUR / 2  # of listening, to call an hour of the week quiet
 Span = tuple[float, float]
 
 
@@ -37,12 +38,14 @@ class DayTotal:
     bouts: int
     barked: float
     listened: float
+    missed: float  # not listening, up to now
 
 
 @dataclass
 class HourTotal:
     barked: float = 0.0
     listened: float = 0.0
+    missed: float = 0.0
 
     @property
     def minutes_per_hour(self) -> float:
@@ -96,7 +99,8 @@ def day_totals(
         until = min(until, now)
         inside = bouts_within(bouts, since, until)
         heard = seconds(within(listening, since, until))
-        totals.append(DayTotal(day, len(inside), sum(b.duration for b in inside), heard))
+        barked = sum(b.duration for b in inside)
+        totals.append(DayTotal(day, len(inside), barked, heard, until - since - heard))
     return totals
 
 
@@ -115,7 +119,9 @@ def hour_totals(
             end = min(start + HOUR, until)
             total = totals[day.weekday(), datetime.fromtimestamp(start).hour]
             total.barked += seconds(within(barked, start, end))
-            total.listened += seconds(within(heard, start, end))
+            listened = seconds(within(heard, start, end))
+            total.listened += listened
+            total.missed += min(end, now) - start - listened
             start = end
     return totals
 
@@ -143,7 +149,7 @@ def page(store: Store, day: date, now: datetime, lan: bool) -> str:
         else "Only this computer can open this page, while <code>barklog web</code> runs."
     )
     hint = ""
-    if not any(t.bouts or t.listened for t in totals) and not (bouts or heard):
+    if store.is_empty():
         hint = "<p>Nothing is logged yet. <code>barklog run</code> starts listening.</p>"
     return document(
         f"""<header>{day_links(day, today)}
@@ -152,7 +158,7 @@ def page(store: Store, day: date, now: datetime, lan: bool) -> str:
 <section aria-labelledby="day"><h2 id="day">The day, hour by hour</h2>
 {day_view(day_rows(bouts, listening, day, moment))}
 {KEY}
-{bout_list(bouts)}</section>
+{day_list(bouts, gaps(listening, since, until))}</section>
 <section aria-labelledby="days"><h2 id="days">Times it barked each day, last four weeks</h2>
 {days_view(totals, day)}</section>
 <section aria-labelledby="hours"><h2 id="hours">When it usually barks, last four weeks</h2>
@@ -215,41 +221,57 @@ def day_view(rows: list[Row]) -> str:
             marks.append(f'<i class="bark" style="{style}" data-tip="{tip}"></i>')
         lines.append(f"<li><span>{clock(row.start)}</span><div>{''.join(marks)}</div></li>")
     ticks = "".join(f"<span>{m}</span>" for m in ("0 min", "15", "30", "45"))
-    # Read aloud, the list of bouts below says the same in fewer words.
+    # Read aloud, the list below says the same in fewer words.
     return f'<div aria-hidden="true"><ol class="day">{"".join(lines)}</ol>' + (
         f'<div class="ticks">{ticks}</div></div>'
     )
 
 
-def bout_list(bouts: list[Bout]) -> str:
-    if not bouts:
+def day_list(bouts: list[Bout], missing: list[Span]) -> str:
+    entries = [
+        (b.start, b.end, f"Barking, {b.bursts} {'burst' if b.bursts == 1 else 'bursts'}")
+        for b in bouts
+    ] + [(start, end, "Not listening") for start, end in missing]
+    if not entries:
         return ""
     rows = "".join(
-        f"<tr><td>{clock(b.start)}</td><td>{span(b.duration)}</td><td>{b.bursts}</td></tr>"
-        for b in bouts
+        f"<tr><td>{clock(start)}</td><td>{span(end - start)}</td><td>{what}</td></tr>"
+        for start, end, what in sorted(entries)
     )
     return (
         "<details><summary>Show as a list</summary><table><thead><tr><th>Start</th>"
-        f"<th>Length</th><th>Bursts</th></tr></thead><tbody>{rows}</tbody></table></details>"
+        f"<th>Length</th><th>What</th></tr></thead><tbody>{rows}</tbody></table></details>"
     )
+
+
+def no_barks(listened: float, missed: float) -> str:
+    """The marks for a day without barks: grey for the share that was not listened to, so
+    that a few minutes of listening never pass for a quiet day."""
+    if missed < SMALLEST_GAP:
+        return '<i class="heard"></i>'
+    if listened < SMALLEST_GAP:
+        return '<i class="gap" style="width:100%"></i>'
+    share = missed / (missed + listened)
+    return f'<i class="gap" style="width:{share:.1%}"></i><i class="heard"></i>'
 
 
 def days_view(totals: list[DayTotal], shown: date) -> str:
     top = max(t.bouts for t in totals)
     bars = []
-    for t in totals:
+    for i, t in enumerate(totals):
         if t.bouts:
             times = "once" if t.bouts == 1 else f"{t.bouts} times"
             tip = f"Barked {times}, {span(t.barked)} in all"
             mark = f'<i class="bark" style="height:{t.bouts / top:.1%}"></i>'
-        elif t.listened:
-            tip, mark = "Quiet", '<i class="heard"></i>'
         else:
-            tip, mark = "Not listening", '<i class="gap"></i>'
-        if t.listened:
-            tip += f", listened for {span(t.listened)}"
+            tip, mark = "No barks", no_barks(t.listened, t.missed)
+        tip += f", listened for {span(t.listened)}"
+        if t.missed >= SMALLEST_GAP:
+            tip += f", not listening for {span(t.missed)}"
         tip = f"{t.day:%a} {t.day.day} {t.day:%b}: {tip}"
-        label = f"<span>{t.day.day} {t.day:%b}</span>" if t.day.weekday() == 0 else ""
+        # Near the right edge a label would stick out, and the page would scroll sideways.
+        side = ' class="last"' if i >= len(totals) - 4 else ""
+        label = f"<span{side}>{t.day.day} {t.day:%b}</span>" if t.day.weekday() == 0 else ""
         current = ' aria-current="date"' if t.day == shown else ""
         bars.append(
             f'<li><a href="?day={t.day}" aria-label="{tip}" data-tip="{tip}"{current}>{mark}</a>'
@@ -281,14 +303,16 @@ def hours_view(totals: dict[tuple[int, int], HourTotal]) -> str:
         for hour in range(24):
             total = totals[weekday, hour]
             if total.barked:
-                kind = f"bark l{level(total.minutes_per_hour)}"
+                mark = f'<i class="bark l{level(total.minutes_per_hour)}"></i>'
                 tip = f"barked {span(total.barked)} in {span(total.listened)} of listening"
-            elif total.listened >= SMALLEST_GAP:
-                kind, tip = "heard", f"quiet in {span(total.listened)} of listening"
             else:
-                kind, tip = "gap", "not listening"
+                # Not grey in part, like a day: over four weeks that would cover the whole table.
+                mark = f'<i class="{"heard" if total.listened >= ENOUGH else "gap"}"></i>'
+                tip = f"no barks in {span(total.listened)} of listening"
+            if total.missed >= SMALLEST_GAP:
+                tip += f", not listening for {span(total.missed)}"
             tip = f"{name} {hour:02}:00 to {(hour + 1) % 24:02}:00: {tip}"
-            cells.append(f'<td data-tip="{tip}"><i class="{kind}"></i><b>{tip}</b></td>')
+            cells.append(f'<td data-tip="{tip}">{mark}<b>{tip}</b></td>')
         rows.append(f'<tr><th scope="row">{name}</th>{"".join(cells)}</tr>')
     shades = "".join(
         f'<li><i class="bark l{n}"></i>{text}</li>' for n, (_, text) in enumerate(STEPS, 1)
@@ -352,11 +376,11 @@ details th{color:var(--soft);font-size:.9rem}
 .days a{display:flex;align-items:flex-end;height:100%;padding:0 1px;
 border-bottom:1px solid var(--grid)}
 .days a:hover,.days a[aria-current]{background:var(--grid)}
-.days i{width:100%}
-.days .bark{background:var(--b4);border-radius:3px 3px 0 0;min-height:3px}
-.days .heard{height:2px;background:var(--pen)}
+.days .bark{width:100%;background:var(--b4);border-radius:3px 3px 0 0;min-height:3px}
+.days .heard{flex:1;height:2px;background:var(--pen)}
 .days .gap{height:.75rem;background:var(--off)}
 .days li>span{position:absolute;bottom:0;left:0;white-space:nowrap}
+.days li>.last{left:auto;right:0}
 .top{position:absolute;top:0;left:0;right:0;border-bottom:1px solid var(--grid)}
 .hours{width:100%;table-layout:fixed;border-spacing:2px;border-collapse:separate;margin:0 -2px}
 .hours td,.hours th{padding:0;font-weight:400;text-align:left}

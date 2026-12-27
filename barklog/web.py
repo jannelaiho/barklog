@@ -1,4 +1,4 @@
-"""Serves the page of `barklog web`. Read-only, and only for as long as the command runs."""
+"""Serves the page of `barklog web`, only for as long as the command runs."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ import secrets
 import socket
 import socketserver
 import sqlite3
+import sys
+import threading
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 from .page import CONTENT_POLICY, message, page
 from .store import Store, StoreError
@@ -43,11 +45,12 @@ def lan_address() -> str:
         except OSError as e:
             raise WebError("this computer is not on a network") from e
     if not ipaddress.ip_address(address).is_private:
-        raise WebError("this computer's address is open to the internet, so --lan is not safe here")
+        raise WebError("this computer's address is not a home network one, so --lan is not safe")
     return address
 
 
 class PageServer(ThreadingHTTPServer):
+    MOST_AT_ONCE = 32  # connections, or any device on the network could use up this computer
     daemon_threads = True
     # On Windows this option would let another program take over the same port.
     allow_reuse_address = os.name == "posix"
@@ -58,6 +61,8 @@ class PageServer(ThreadingHTTPServer):
         # Also needed on this computer alone: other users of it can reach the port, and so can
         # a web page that points its own name at this address.
         self.key = new_key()
+        self._free = threading.BoundedSemaphore(self.MOST_AT_ONCE)
+        self._said_full = False
         try:
             super().__init__((address, port), Handler)
         except OSError as e:
@@ -72,9 +77,25 @@ class PageServer(ThreadingHTTPServer):
     def link(self) -> str:
         return f"http://{self.server_name}:{self.server_port}/{self.key}/"
 
+    def process_request(self, request, client_address) -> None:
+        if self._free.acquire(blocking=False):
+            super().process_request(request, client_address)
+            return
+        if not self._said_full:  # once, or a flood of connections would flood the terminal too
+            self._said_full = True
+            log.warning("too many connections at once, turning some away")
+        self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._free.release()
+
     def handle_error(self, request, client_address) -> None:
-        # The usual one prints who connected.
-        log.exception("could not answer a request")
+        # The usual one prints who connected. A browser that hangs up early is no problem.
+        if not isinstance(sys.exception(), ConnectionError):
+            log.exception("could not answer a request")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -84,12 +105,14 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     def do_GET(self) -> None:
-        url = urlsplit(self.path)
-        if not secrets.compare_digest(url.path.encode(), f"/{self.server.key}/".encode()):
+        path, _, query = self.path.partition("?")
+        # People type the link, so it also works without the last slash.
+        asked = path.removesuffix("/").encode()
+        if not secrets.compare_digest(asked, f"/{self.server.key}".encode()):
             self._reply(404, message("Nothing here. Check that you have the whole link."))
             return
         now = datetime.now()
-        day = chosen_day(url.query, now.date())
+        day = chosen_day(query, now.date())
         if day is None:
             self._reply(404, message("There is no such day in the log."))
             return

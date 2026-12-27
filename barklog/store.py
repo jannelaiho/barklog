@@ -107,6 +107,11 @@ class Store:
         )
         return [Bout(*row) for row in rows]
 
+    def is_empty(self) -> bool:
+        """Whether nothing was ever logged, not even listening."""
+        query = "SELECT EXISTS (SELECT 1 FROM bouts) OR EXISTS (SELECT 1 FROM sessions)"
+        return not self.db.execute(query).fetchone()[0]
+
     def start_session(self, now: float) -> int:
         return (
             self.db.execute("INSERT INTO sessions (start, end) VALUES (?, ?)", (now, now)).lastrowid
