@@ -1,4 +1,4 @@
-"""Recordings of any length. No sound model needed, and the real ffmpeg by one test only."""
+"""Recordings of any length. No sound model needed, and the real ffmpeg only by the tests that say so."""
 
 import io
 import shutil
@@ -45,7 +45,7 @@ def audio(data):
 
 def skip(seconds):
     global now
-    now += seconds * 16_000
+    now += int(seconds * 16_000)
 
 def say(*lines):
     for line in lines:
@@ -279,7 +279,7 @@ def test_many_ffmpeg_complaints_neither_hang_nor_stay_silent(ffmpeg, caplog):
     code = "for _ in range(50_000): say('[aac @ 0x1] [error] bad frame')\n"
     recording = ffmpeg(code + "audio(bytes(4 * 160_000))")
     assert len(list(audio_file(recording))) > 1
-    assert "too early" in caplog.text and caplog.text.count("bad frame") == 5
+    assert "wrong time" in caplog.text and caplog.text.count("bad frame") == 5
 
 
 def test_stopping_early_ends_ffmpeg(ffmpeg):
@@ -489,7 +489,7 @@ def test_a_bark_after_a_gap_has_the_right_time(ffmpeg, capsys, caplog, loud_is_a
     assert cli.main(["analyze", str(recording), "--started", "08:30"]) == 0
     out = capsys.readouterr().out
     assert " at 08:40, but part of the recording is lost." in out and "1 bout in 10 min," in out
-    assert "about 540 s of it" in caplog.text and "too early" not in caplog.text
+    assert "about 540 s of it" in caplog.text and "wrong time" not in caplog.text
 
 
 def test_no_window_spans_a_gap(ffmpeg):
@@ -504,19 +504,71 @@ def test_no_window_spans_a_gap(ffmpeg):
 def test_a_damaged_timestamp_past_the_end_is_not_believed(ffmpeg, caplog):
     code = "lasts(20); audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 160_000))"
     assert list(audio_file(ffmpeg(code)))[-1].end < 21
-    assert not caplog.text
+    assert "timestamps" in caplog.text and "is lost" not in caplog.text
+
+
+def test_one_damaged_timestamp_does_not_move_the_rest(ffmpeg, capsys, caplog, loud_is_a_bark):
+    code = bark_after(
+        "lasts(600); audio(bytes(4 * 960_000)); skip(300); audio(bytes(4 * 80_000)); skip(-300)\n"
+        "audio(bytes(4 * 56 * 16_000))"
+    )
+    recording = ffmpeg(code + "audio(bytes(4 * (478 * 16_000 + 8_000)))")
+    assert cli.main(["analyze", str(recording), "--started", "08:30"]) == 0
+    out = capsys.readouterr().out
+    assert (
+        out.startswith("Barked once,") and " at 08:32, quiet" in out and "1 bout in 10 min," in out
+    )
+    assert "timestamps" in caplog.text and "is lost" not in caplog.text
+
+
+def test_many_short_gaps_add_up(ffmpeg):
+    losses = []
+    recording = ffmpeg("lasts(33)\nfor _ in range(11): audio(bytes(4 * 38_400)); skip(0.6)")
+    list(audio_file(recording, on_loss=lambda: losses.append(1)))
+    assert losses
+
+
+def test_slow_drift_is_no_loss(ffmpeg, caplog):
+    code = "lasts(202)\nfor _ in range(200): audio(bytes(4 * 16_000)); skip(0.01)"
+    windows = list(audio_file(ffmpeg(code)))
+    assert windows[-1].end > 201.4 and not caplog.text
+
+
+def test_a_video_with_less_sound_than_picture_has_lost_nothing(ffmpeg, caplog):
+    video = "say('[info]   Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 1920x1080')\n"
+    losses = []
+    code = f"lasts(23); {video}skip(3); audio(bytes(4 * 160_000))"
+    windows = list(audio_file(ffmpeg(code), on_loss=lambda: losses.append(1)))
+    assert windows[0].start == 3 and not losses
+    assert "does not say how long its sound" in caplog.text
+
+
+def test_a_cover_picture_does_not_hide_a_loss(ffmpeg):
+    cover = "say('[info]   Stream #0:1: Video: mjpeg, 300x300, 90k tbr (attached pic)')"
+    losses = []
+    recording = ffmpeg(f"lasts(23); {cover}; audio(bytes(4 * 160_000))")
+    list(audio_file(recording, on_loss=lambda: losses.append(1)))
+    assert losses
+
+
+def test_errors_in_a_wav_for_ffmpeg_leave_the_times_in_doubt(tmp_path, ffmpeg, caplog):
+    ffmpeg("lasts(10); audio(bytes(4 * 160_000)); say('[mp3 @ 0x1] [error] bad frame')")
+    path = tmp_path / "stereo.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setparams((2, 2, 48_000, 0, "NONE", ""))
+        w.writeframes(bytes(10 * 192_000))
+    list(audio_file(path))
+    assert "wrong time" in caplog.text
 
 
 def test_a_damaged_timestamp_is_not_believed_when_the_length_arrives_late(ffmpeg):
-    code = "audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 170_000))\n"
+    code = "audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(40_000))\n"
     code += "sys.stdout.buffer.flush(); import time; time.sleep(0.3); lasts(21)"
     assert list(audio_file(ffmpeg(code)))[-1].end < 22
 
 
-@pytest.mark.parametrize("name", ["flac", "au", "mp3", "webm"])
-def test_a_file_shorter_than_it_says_is_not_called_quiet(ffmpeg, capsys, loud_is_a_bark, name):
+def test_a_file_shorter_than_it_says_is_not_called_quiet(ffmpeg, capsys, loud_is_a_bark):
     recording = ffmpeg("lasts(120); audio(bytes(4 * 160_000))")
-    recording = recording.rename(recording.with_suffix(f".{name}"))
     assert cli.main(["analyze", str(recording)]) == 0
     sentence = capsys.readouterr().out.splitlines()[0]
     assert sentence == "Quiet in what could be read, but part of the recording is lost."
@@ -536,7 +588,7 @@ def test_a_length_that_is_no_promise_only_gives_a_hint(
 ):
     assert cli.main(["analyze", str(ffmpeg(f"{header}; audio(bytes(4 * 160_000))"))]) == 0
     assert capsys.readouterr().out.startswith("Quiet for the whole recording.")
-    assert "does not say how long it should be" in caplog.text
+    assert "does not say how long its sound should be" in caplog.text
 
 
 @pytest.mark.parametrize("mark", [0, 4])
@@ -572,4 +624,26 @@ def test_damage_with_the_real_ffmpeg(tmp_path, caplog, name):
     starts = [w.start for w in audio_file(path)]
     assert starts[-1] == pytest.approx(119, abs=1.5)
     assert max(np.diff(starts)) == pytest.approx(24, abs=3)
-    assert "is lost, about 2" in caplog.text and "too early" not in caplog.text
+    assert "is lost, about 2" in caplog.text and "wrong time" not in caplog.text
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs the real ffmpeg")
+@pytest.mark.parametrize("name", ["flac", "au", "mp3", "ogg", "opus", "webm", "m4a"])
+def test_cut_files_with_the_real_ffmpeg(tmp_path, caplog, name):
+    write_wav(tmp_path / "a.wav", 0.5 * noise(30 * SAMPLE_RATE))
+    path = tmp_path / f"a.{name}"
+    options = ["-movflags", "+faststart"] if name == "m4a" else []
+    command = ["ffmpeg", "-v", "error", "-i", tmp_path / "a.wav", *options, path]
+    subprocess.run(command, check=True)
+    losses = []
+    list(audio_file(path, on_loss=lambda: losses.append(1)))
+    assert not losses and not caplog.text
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+    list(audio_file(path, on_loss=lambda: losses.append(1)))
+    assert losses or "does not say how long" in caplog.text
+
+
+def test_damage_next_to_a_wrong_timestamp_leaves_the_times_in_doubt(ffmpeg, caplog):
+    code = "lasts(20); audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 160_000))"
+    list(audio_file(ffmpeg(f"{code}; say('[aac @ 0x1] [error] bad frame')")))
+    assert "is lost" in caplog.text and "wrong time" in caplog.text

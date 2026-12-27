@@ -26,6 +26,7 @@ STALL_SECONDS = 10
 SILENCE_WARNING_SECONDS = 30
 BLOCK = 10 * SAMPLE_RATE  # how much of a file is read at a time
 TOLERANCE = 1.0  # seconds a recording may differ from its stated length without being damaged
+SMALLEST_GAP = 0.05  # seconds between two packets that are more than rounding
 
 
 class CaptureError(Exception):
@@ -162,7 +163,8 @@ def audio_file(
 
     Anything but 16 kHz mono WAV needs ffmpeg. A file without audio raises CaptureError. So does
     one that turns out to be unreadable halfway, after the windows before that point. Where the
-    file's own timestamps show a gap, the windows skip it. If audio is known to be missing,
+    file's own timestamps show a gap, the windows skip it. They go back in time only where a damaged
+    timestamp pointed too far ahead. If audio is known to be missing,
     `on_loss` is called before the windows end.
     """
     buffer = np.zeros(0, np.float32)
@@ -337,22 +339,9 @@ def _ffmpeg(
     messages = _Messages()
     reader = threading.Thread(target=messages.read, args=(process.stderr,), daemon=True)
     reader.start()
-    end = 0
-    lost = 0.0
+    timeline = _Timeline(messages)
     try:
-        for at, block in _join(_matroska(process.stdout)):
-            gap = (at - end) / SAMPLE_RATE
-            if gap > 0:
-                # ffmpeg says the length before it sends any audio, but the other thread may lag.
-                messages.opened.wait(timeout=10)
-                if messages.length and at / SAMPLE_RATE > messages.length + TOLERANCE:
-                    at = end  # past the end of the file, so the timestamp itself is damaged
-                elif gap >= TOLERANCE:
-                    lost += gap
-            else:
-                at = end
-            yield at, block
-            end = at + len(block)
+        yield from timeline.blocks(_matroska(process.stdout))
         code = process.wait()
     finally:
         # Also reached when the caller stops early, with ffmpeg still running.
@@ -365,35 +354,40 @@ def _ffmpeg(
     if code:
         reason = errors or "\n".join(messages.untagged) or f"ffmpeg failed with code {code}"
         raise CaptureError(f"cannot read {path}: {reason}")
-    if not end:
+    if not timeline.end:
         return
+    # The stated length and the start are those of the longest track, so in a video they say
+    # nothing certain about the sound.
     short = 0.0
     if endless is not None and messages.length:
-        short = max(0, messages.length - end / SAMPLE_RATE)
-    if short >= TOLERANCE:
-        lost += short
-    if errors or lost:
+        short = messages.length - timeline.end / SAMPLE_RATE
+    complete = endless is not None and messages.length is not None and short < TOLERANCE
+    lost = timeline.lost
+    if not messages.picture:
+        lost += timeline.lead + max(0.0, short)
+    if errors or lost >= TOLERANCE:
         on_loss()
-        amount = f", about {lost:.0f} s of it" if lost else ""
+        amount = f", about {lost:.0f} s of it" if lost >= TOLERANCE else ""
         # With all of the length accounted for, the timestamps have put everything in its place.
-        late = "" if messages.length and short < TOLERANCE else LATE
+        trusted = complete and not timeline.contradicts
+        late = "" if trusted else ", and barks after it may show a wrong time, often too early"
         says = f" ffmpeg says: {errors}" if errors else ""
         log.warning("part of %s is lost%s. Barks there are missed%s.%s", path, amount, late, says)
-    elif endless or (endless is not None and not messages.length):
+    elif timeline.contradicts:
+        log.warning("the timestamps in %s are damaged, so barks may show a wrong time", path)
+    elif endless is not None and (endless or not complete):
         log.warning(
-            "%s does not say how long it should be. If its end is missing, nothing shows that, "
-            "so check that the length is right.",
+            "%s does not say how long its sound should be. If the end is missing, nothing shows "
+            "that, so check that the length is right.",
             path,
         )
-
-
-LATE = ", and barks after it may show a time that is too early"
 
 
 class _Messages:
     """What ffmpeg writes about a file, with the level in front of each line."""
 
     LEVEL = re.compile(r"(?:\[[^]]* @ [^]]*\] )*\[(\w+)\] ?(.*)")
+    PICTURE = re.compile(r"  Stream #0:.*: Video: (?!.*\(attached pic\))")  # that is a cover
     DURATION = re.compile(r"  Duration: (\d+):(\d\d):(\d\d\.\d+)(?:, start: (-?[\d.]+))?")
 
     def __init__(self) -> None:
@@ -402,6 +396,7 @@ class _Messages:
         # Such as a title with several lines, or the system on why ffmpeg can't start.
         self.untagged: deque[str] = deque(maxlen=5)
         self.opened = threading.Event()  # the length is known, if it ever will be
+        self.picture = False
         self._guessed = False
 
     def read(self, lines: Iterable[bytes]) -> None:
@@ -421,6 +416,8 @@ class _Messages:
             self.errors.append(text)
         elif text.startswith("Estimating duration from bitrate"):
             self._guessed = True
+        elif self.PICTURE.match(text):
+            self.picture = True
         elif not self.opened.is_set() and text.startswith("  Duration: "):
             found = self.DURATION.match(text)
             # Some formats count the time before a late start and others don't.
@@ -429,23 +426,60 @@ class _Messages:
             self.opened.set()
 
 
-def _join(packets: Iterable[tuple[float, bytes]]) -> Iterator[Block]:
-    """Join packets to blocks. A new one begins where the timestamps jump ahead."""
-    parts: list[bytes] = []
-    at = size = 0
-    for seconds, data in packets:
-        position = round(seconds * SAMPLE_RATE)
-        # Rounding and slow drift are no gap.
-        jump = position - (at + size) > SAMPLE_RATE // 2
-        if parts and (jump or size >= BLOCK):
+class _Timeline:
+    """Joins packets to blocks and puts them where their timestamps say."""
+
+    def __init__(self, messages: _Messages) -> None:
+        self._messages = messages
+        self.end = 0  # in samples
+        self.lead = 0.0  # seconds before the first sound
+        self.lost = 0.0  # seconds in gaps after that
+        self.contradicts = False  # some timestamps can't be right
+
+    def blocks(self, packets: Iterable[tuple[float, bytes]]) -> Iterator[Block]:
+        parts: list[bytes] = []
+        at = size = 0
+        ahead = 0  # how many samples the gaps so far have added
+        previous = 0  # where the last packet ended by its own timestamp
+        for seconds, data in packets:
+            position = round(seconds * SAMPLE_RATE)
+            # Timestamps are rounded and can drift slowly, so only a step between two packets
+            # is a gap, but the drift has to be corrected too once it adds up.
+            step = (position - previous) / SAMPLE_RATE
+            previous = position + len(data) // 4
+            jump = position - self.end
+            if jump > SAMPLE_RATE // 2 and self._past_the_end(position):
+                self.contradicts = True
+                jump = 0
+            elif step > SMALLEST_GAP:
+                if self.end:
+                    self.lost += step
+                else:
+                    self.lead = step
+            if jump < -SAMPLE_RATE // 2 and ahead:
+                # An earlier gap was no gap: one damaged timestamp pointed too far ahead.
+                self.contradicts = True
+                jump = max(jump, -ahead)
+                self.lost = max(0.0, self.lost + jump / SAMPLE_RATE)
+            elif jump <= SAMPLE_RATE // 2:
+                jump = 0
+            if parts and (jump or size >= BLOCK):
+                yield at, np.frombuffer(b"".join(parts), "<f4")
+                parts, at, size = [], self.end, 0
+            if jump:
+                ahead += jump
+                at = self.end = self.end + jump
+            parts.append(data)
+            size += len(data) // 4
+            self.end += len(data) // 4
+        if parts:
             yield at, np.frombuffer(b"".join(parts), "<f4")
-            parts, at, size = [], at + size, 0
-        if jump:
-            at = position
-        parts.append(data)
-        size += len(data) // 4
-    if parts:
-        yield at, np.frombuffer(b"".join(parts), "<f4")
+
+    def _past_the_end(self, position: int) -> bool:
+        # ffmpeg says the length before it sends any audio, but the other thread may lag.
+        self._messages.opened.wait(timeout=10)
+        length = self._messages.length
+        return length is not None and position / SAMPLE_RATE > length + TOLERANCE
 
 
 def _matroska(f: IO[bytes]) -> Iterator[tuple[float, bytes]]:

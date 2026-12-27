@@ -41,8 +41,8 @@ barklog analyze recording.m4a --started 08:30
 The first line sums it up: "Barked 3×, longest 4 min at 13:20, quiet otherwise." It is only about
 the recording, not the rest of the day. If part of the file is known to be lost, it says so, and
 whether the times after that part can still be trusted. Some files don't say how long they should
-be, for example many AAC and some MP3 files. Then a missing end can't be noticed, and a warning asks
-you to check the length on the second line. Every bout follows below it. Without `--started`, times
+be, for example many AAC and some MP3 files. Then a missing end can't be noticed, so check that the
+length on the second line is right. For most such files a warning reminds you. Every bout follows below it. Without `--started`, times
 count from the start of the recording.
 
 On a Mac, allow the terminal to use the microphone when asked, and use
