@@ -89,27 +89,46 @@ Compose too.
 
 ```
 git clone https://github.com/jannelaiho/barklog && cd barklog
-docker compose up -d --build                # builds the image here, then listens
+docker compose build                        # builds the image on this computer
 docker compose run --rm barklog devices     # find your microphone
-cp config.example.toml docker/config/config.toml
+install -m 600 config.example.toml docker/config/config.toml
 nano docker/config/config.toml              # set audio.device
-docker compose restart
-docker compose logs                         # any problems?
+docker compose up -d --build                # listen
+docker compose logs -t                      # any problems?
 docker compose run --rm barklog today       # bark, wait 10 s, look
 ```
 
-It starts at boot and after the microphone was unplugged, if Docker itself starts at boot. To update,
-run `git pull` and the second line again. The log and the settings stay. The other commands work like `today` does, and
-the web page is `docker compose run --rm web`, with `--lan` at the end to open it on your phone.
+If the microphone is the only one and the system's default, `docker compose up -d --build` alone is
+enough. It starts again after the microphone was unplugged, and at boot if Docker does. To update, run `git pull` and
+`docker compose up -d --build`. The log and the settings stay. After a change of settings, run
+`docker compose restart`.
 
-- The container gets the sound devices, but no other rights over the computer.
+`today`, `week`, `digest`, `calibration` and `test-notify` all work like `today` above. These differ:
+
+- **`devices`** can leave out a microphone that is in use. Run `docker compose stop` first, and
+  `docker compose start` afterwards.
+- **`web`** is `docker compose run --rm web`, with `--lan` at the end to open it on your phone. Stop it with
+  Ctrl+C. If you close the terminal instead, the page stays open until an hour after the start, when
+  it always ends. To end it sooner, find its name with `docker ps` and run `docker stop` with it.
+- **`analyze`** has to be given the file, and it must be 16 kHz mono WAV, because ffmpeg would make the
+  image much bigger:
+  `docker compose run --rm -v "$PWD/dog.wav:/dog.wav:ro" barklog analyze /dog.wav`
+
+Good to know:
+
+- The container may use the sound devices and the network, but no other devices, no files outside its own
+  folders and no administrator rights. The web page shares the network of the computer itself.
+- barklog runs as user 1000. If `id -u` shows another number, run
+  `sudo chown 1000 docker/config/config.toml`, or it can't read your settings.
 - "Permission denied" about a sound device, or no microphones in the list though one is plugged in?
   Your system may have another number for the group `audio` than 29. Put `AUDIO_GID=` and the number that
-  `getent group audio` shows in a file named `.env`, and run the second line again.
-- barklog runs as user 1000. If that isn't you, it must still be allowed to read `config.toml`.
+  `getent group audio` shows in a file named `.env`, and run `docker compose up -d --build` again.
+- For an MQTT broker or webhook on the same computer, set its address on your network. `localhost`
+  would be the container itself.
+- Leave `database` and `clips_dir` empty. To get saved clips out, run
+  `docker compose cp barklog:/data/barklog/clips .`
 - It uses the time zone of the computer and waits for the right time like the service does. But if a
   Pi has been without network for many hours and barklog then restarts, it waits until the network is back.
-- `analyze` reads only 16 kHz mono WAV here, because ffmpeg would make the image much bigger.
 
 This was tried with a pretend microphone only.
 

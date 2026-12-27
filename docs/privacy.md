@@ -17,16 +17,26 @@ rm ~/.local/share/barklog/barklog.db*
 sudo systemctl start barklog
 ```
 
-In Docker the log, the model and any clips are in a volume that only the administrator of the computer
-can read. `docker compose down --volumes` deletes all of it, clips too. Your settings stay in
-`docker/config`. Building the image also fetches programs from Docker Hub, Debian and PyPI, which tells
-them no more than any download does.
+In Docker the log, the model and any clips are in a volume. The administrator of the computer can read
+it, and so can anyone who may use Docker, and user 1000 while barklog runs, because barklog runs as
+that user. That is usually you. Your settings stay in `docker/config`. To delete everything
+but them, stop barklog and any open web page, then delete the volume. The last command gives an
+error if something still uses it, and then nothing is deleted:
+
+```
+docker compose --profile web down --remove-orphans
+docker volume rm barklog_log
+```
+
+Building the image also fetches programs from Docker Hub, Debian and PyPI, which tells them no more
+than any download does.
 
 The system journal, or `docker compose logs` in Docker, gets starts, stops, problems, and which other sounds are turned on. Barks and
 other sounds are not logged there, but the time of
 a problem can hint at one: for example when a push, a clip or the log itself could not be
 written, or when the warning about a silent microphone comes about 30 seconds after the last
-sound. If you run `barklog run` in a terminal yourself, it shows them there.
+sound. If you run `barklog run` in a terminal yourself, it shows them there. In Docker, what a
+command shows is also kept in Docker's own log until that command ends, except for the web page.
 
 ## Only if you turn it on
 
@@ -56,6 +66,8 @@ sound. If you run `barklog run` in a terminal yourself, it shows them there.
   the command stores nothing, except that it creates an empty log if there is none. Your browser keeps the link and the days you
   looked at in its history, and sends them along if it syncs that. If you click the link in a
   terminal, other users of the computer may see it for a moment in the list of running programs.
+- **The web page in Docker**: closing the terminal does not end it, only Ctrl+C does, or `docker stop`.
+  It ends by itself an hour after it was started. Until then the link works, with `--lan` for others on your network too.
 - **`barklog web --lan`**: the same page, for other devices on your network too, such as your
   phone. Anyone there who has the link can open it while the command runs, so give it only to people
   you trust. The connection is not encrypted: someone who can listen in on your network, for example

@@ -35,7 +35,10 @@ services:
     profiles: [web]
     pull_policy: never
     network_mode: host
-    entrypoint: [barklog, web]
+    # Closing the terminal ends only Docker's side of it, not the container. So it has a time limit,
+    # or a page that shows when nobody is home could stay open for good.
+    entrypoint: [timeout, --foreground, --signal=INT, 1h, barklog, web]
+    logging: {driver: none}  # or Docker would write the link with its key to the disk
     volumes: [*log, *settings, *timezone]
 
 volumes:
