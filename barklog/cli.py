@@ -305,7 +305,7 @@ def barks_in(folder: Path, classify: Classifier, threshold: float) -> list[np.nd
         print(f"Leaving out the folders inside {folder}.")
     for path in inside:
         if path not in files and path not in folders:
-            print(f"Leaving out {path.name}: not a file, or a link to one that is gone.")
+            print(f"Leaving out {path.name}: not a file, or a link that can't be followed.")
     print(f"Listening to {plural(len(files), 'recording')} in {folder}.", flush=True)
     found = []
     for path in files:
