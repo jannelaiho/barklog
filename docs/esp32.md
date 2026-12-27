@@ -18,14 +18,15 @@ a board. The next step needs one: [issue 72](https://github.com/jannelaiho/barkl
 - **Time is the tight spot.** [Another project](https://github.com/chayuto/ws-ESP32-S3-CAM) ran a
   YAMNet of the same size on a real ESP32-S3. One run took up to 508 ms in 95 of 100 cases, and a note
   in its code says about 650 ms. barklog starts a window every
-  490 ms and runs the model twice for each.
+  490 ms and runs the model once or twice for each.
 
 ## Two ways to save time
 
-**Run it a second time only when it matters.** The second run can't lift a window over the threshold if
-the first dog score is below 0.01, and the result is the same without it. It mattered in 0.8% of the
-windows of speech and fewer than 0.05% of those of music. barklog on a Raspberry Pi could save time in the same way:
-[issue 74](https://github.com/jannelaiho/barklog/issues/74).
+**Run it a second time only when it matters.** `barklog run` does this everywhere, so a board should too.
+The second run is skipped if another animal scores higher than the dog, or if the first dog score is below
+`release` squared, 0.01 by default. The result can't reach `release` then, and the log is the same without
+it. It was needed in 0.8% of the windows of speech and fewer than 0.05% of those of music. See
+[tuning](tuning.md#how-much-computing-it-takes).
 
 **Listen less often.** `tools/evaluate_esp32.py` on ESC-50 and MUSAN, the sets that
 [tuning](tuning.md) describes, at the default threshold of 0.1:
@@ -53,8 +54,7 @@ barks, but gives a false alarm about every hour of speech.
 
 - The numbers are averages over the moments at which the first window can start, so they have
   decimals and differ a little from those in [tuning](tuning.md).
-- "Busy" already counts the second run only where it matters, during speech. Two runs for every window,
-  as barklog does now, would take nearly twice as long. It leaves out turning sound into what the model
+- "Busy" already counts the second run only where it matters, during speech. It leaves out turning sound into what the model
   takes in, removing steady noise, and Wi-Fi.
 - Espressif's code can also use both cores. How much that helps with this model is not known.
 - The comparison of scores used the plain version of the code for such boards, on a computer.

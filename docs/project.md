@@ -92,3 +92,6 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
 - 2026-12-27: an ESP32-S3 board can run the network barklog already uses, so no smaller model is trained
   for it. The trial was on a computer. Firmware waits until somebody has timed the model on a real
   board, because that decides how often it can listen. The numbers are in [esp32](esp32.md).
+- 2026-12-27: `barklog run` hears a window a second time only if that can change the log. The barks are
+  the same, and it saves most of the computing in a quiet room. `barklog analyze` always hears twice where
+  it did before, because it shows the highest score, also when that is too low for a bark.

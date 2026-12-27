@@ -197,9 +197,37 @@ windows with barking decide together. What was also tried:
 - **Drawing the line without recordings kept aside:** with few recordings of one dog, most of its barks
   went to the other one.
 
+### How much computing it takes
+
+Running the model is the slow part. `barklog run` does it a second time for a window only if that can change
+what is logged. Neither a window that scores higher as another animal nor one with a first "Dog" score
+below `release` squared can. Until 2026-12-27 only the first of these two was skipped. The share of
+windows that need the second run, from `tools/evaluate_esp32.py` on ESC-50 and MUSAN, at the defaults:
+
+| | Second run needed |
+|---|---|
+| Speech, 60 hours | 0.8% of the windows |
+| Music, 42 hours | fewer than 0.05% |
+| 392 clips of other sounds | 4% |
+| 40 dog clips | 70% |
+| Same, rain 10 dB below the bark | 47% |
+
+- The log stayed the same. That was checked once, with a script that is not kept here: every bout in the
+  ESC-50 clips above and in MUSAN, with its times and peak, also with a lower `release`, one window in a
+  row, other dogs kept apart or other sounds on. So did the rows that `--calibrate` stores.
+- On the cloud computer where this was measured, a window without the second run took 0.9 ms of computing
+  and one with it 2.5 ms. Removing the noise is part of the difference. Nobody has timed it on a Raspberry
+  Pi, where both take longer.
+- The tool starts a window twice as often as barklog does, which hardly changes the shares.
+- `--calibrate` stores scores from 0.05, so it needs the second run a little more often. Other sounds have a
+  limit of their own.
+- `barklog analyze` doesn't skip these runs, because it shows the highest score even when that is too
+  low for a bark.
+
 ### How a bark is recognised, and what else was tried
 
-1. Each window is scored twice, as it is and with steady noise taken out. The two "Dog" scores are
+1. Each window is scored twice, as it is and with steady noise taken out, unless the first score
+   already rules out a bark. The two "Dog" scores are
    multiplied and the square root taken. Most false alarms do well only once.
 2. A window that scores higher as another animal, such as a pig or a cat, counts as 0.
 3. Two windows in a row have to reach the threshold. Because of that it can be low.
