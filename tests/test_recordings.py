@@ -1,4 +1,4 @@
-"""Recordings of any length. No sound model needed, and the real ffmpeg only by the tests that say so."""
+"""Recordings of any length. No sound model needed. Tests with the real ffmpeg say so."""
 
 import io
 import shutil
