@@ -485,9 +485,10 @@ class _Timeline:
         gap = min(early, late) - self._ahead
         if gap <= SAMPLE_RATE // 20:
             return  # a packet that was only late
-        # While timestamps stand still, the count catches up by half of what is queued.
+        # While timestamps stand still, the count catches up by half of what is queued. A single
+        # packet at the end can't show which it is, and is not believed either.
         catching_up = early - late > self._queued // 4
-        if catching_up or self._queued < SAMPLE_RATE or self._past_the_end(gap):
+        if catching_up or self._past_the_end(gap):
             self.contradicts |= gap > SAMPLE_RATE // 2
             return
         self._ahead += gap
