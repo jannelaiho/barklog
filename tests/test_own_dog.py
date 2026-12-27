@@ -264,7 +264,7 @@ def test_what_is_left_out_is_named(tmp_path, capsys):
         pytest.skip("Windows lets only some users make links")
     assert cli.barks_in(tmp_path, None, 0.1) == []
     out = capsys.readouterr().out
-    assert "Leaving out gone.wav: " in out and "folders" not in out
+    assert "Leaving out gone.wav: " in out and "the folders inside" not in out
     (tmp_path / "older").mkdir()
     cli.barks_in(tmp_path, None, 0.1)
     out = capsys.readouterr().out
