@@ -222,9 +222,9 @@ windows that need the second run, from `tools/evaluate_esp32.py` on ESC-50 and M
 |---|---|
 | Speech, 60 hours | 0.8% of the windows |
 | Music, 42 hours | fewer than 0.05% |
-| 392 clips of other sounds | 4% |
+| 392 clips of other sounds | 5% |
 | 40 dog clips | 70% |
-| Same, rain 10 dB below the bark | 47% |
+| Same, rain 10 dB below the bark | 49% |
 
 - The log stayed the same. That was checked once, with a script that is not kept here: every bout in the
   ESC-50 clips above and in MUSAN, with its times and peak, also with a lower `release`, one window in a
@@ -288,7 +288,8 @@ without a dog, 1,927 of them animals. The script for this is not kept here, and 
   costs nothing here. The model hears them in steady noise, where they hid barks: of 175 dogs in white
   noise 10 dB below the bark, 132 are found instead of 126. In the first table, the rows with rain and
   white noise gained up to 2 dogs each. Of 417 clips of frogs and insects alone, one is taken for a dog,
-  with step 2 or without.
+  with step 2 or without. With one window in a row, which is not the default, it does cost a little:
+  [the trial for small boards](esp32.md) counts 22.0 false alarms of 392 where it counted 21.5.
 - **Everything else trades one for the other:** about one more false alarm for every four barks gained.
   An animal alone is far more common than one that calls at the very moment the dog barks, and a dog
   that goes on barking is still found in the windows between the calls. So the rule stays as strict as

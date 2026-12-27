@@ -23,7 +23,7 @@ a board. The next step needs one: [issue 72](https://github.com/jannelaiho/barkl
 ## Two ways to save time
 
 **Run it a second time only when it matters.** `barklog run` does this everywhere, so a board should too.
-The second run is skipped if another animal scores higher than the dog, or if the first dog score is below
+The second run is skipped if the voice of another animal scores higher than the dog, or if the first dog score is below
 `release` squared, 0.01 by default. The result can't reach `release` then, and the log is the same without
 it. It was needed in 0.8% of the windows of speech and fewer than 0.05% of those of music. See
 [tuning](tuning.md#how-much-computing-it-takes).
@@ -36,16 +36,16 @@ it. It was needed in 0.8% of the windows of speech and fewer than 0.05% of those
 | Windows in a row that a bark needs | 2 | **2** | 2 | 1 | 1 | 1 |
 | Busy running the model, if a run takes 508 ms | 105% | **70%** | 53% | 105% | 70% | 53% |
 | Same, if it takes 650 ms | 134% | **90%** | 67% | 134% | 90% | 67% |
-| False alarms, of 392 clips | 4.0 | **0.7** | 0.0 | 21.5 | 16.0 | 12.8 |
+| False alarms, of 392 clips | 4.0 | **0.7** | 0.0 | 22.0 | 16.3 | 13.0 |
 | Speech, false alarms per hour | 0.10 | **0.04** | 0.00 | 1.54 | 1.06 | 0.83 |
 | Music, false alarms per hour | 0.09 | **0.02** | 0.01 | 0.14 | 0.14 | 0.12 |
 | Dogs found, of 40 | 40.0 | **37.7** | 35.0 | 40.0 | 40.0 | 40.0 |
 | 20 dB quieter | 40.0 | **37.0** | 34.0 | 40.0 | 40.0 | 40.0 |
 | 40 dB quieter | 33.0 | **28.7** | 24.5 | 37.0 | 36.3 | 35.2 |
-| Washing machine, 10 dB below the bark | 38.5 | **31.7** | 25.8 | 40.0 | 40.0 | 39.5 |
-| Vacuum cleaner, 10 dB below | 39.0 | **34.0** | 30.0 | 39.5 | 39.3 | 39.2 |
-| Rain, 10 dB below | 33.5 | **29.3** | 24.5 | 37.0 | 36.0 | 35.5 |
-| White noise, 10 dB below | 33.5 | **26.0** | 22.0 | 38.0 | 37.0 | 35.8 |
+| Washing machine, 10 dB below the bark | 38.5 | **31.7** | 26.8 | 40.0 | 40.0 | 39.5 |
+| Vacuum cleaner, 10 dB below | 39.0 | **34.0** | 30.8 | 39.5 | 39.3 | 39.2 |
+| Rain, 10 dB below | 34.0 | **29.3** | 24.5 | 38.0 | 37.0 | 36.2 |
+| White noise, 10 dB below | 35.0 | **27.3** | 22.2 | 38.5 | 37.7 | 36.8 |
 
 A window every 0.73 s with two in a row is the one to try first. It leaves between a
 tenth and a third of the time for everything else. It misses more barks, above all quiet ones and those
