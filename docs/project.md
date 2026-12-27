@@ -98,6 +98,6 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
 - 2026-12-27: a window that scores higher as another animal still counts as no bark, although that
   misses barks while a hen or a crow calls. Every gentler rule that was tried let in about one false
   alarm for every four barks it found, and an animal alone is more common than one that calls just
-  when the dog barks. Only frogs, insects and sounds that are no voice left the list, which costs
-  nothing. Calibration data now carries the version of the scoring, so that barklog can say when it is
+  when the dog barks. Only frogs, insects, a few other animals that sound nothing like a dog, and sounds that are
+  no voice left the list, which cost nothing where it was measured. Calibration data now carries the version of the scoring, so that barklog can say when it is
   from before a change like this one. The numbers are in [tuning](tuning.md).

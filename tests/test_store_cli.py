@@ -230,7 +230,7 @@ def test_calibration_report(home, capsys):
     store.add_calibration(1000.5, 1001.5, 0.06, "Dog")
     cli.main(["calibration"])
     out = capsys.readouterr().out
-    assert "older version" not in out
+    assert "another version" not in out
     assert "  0.05  1\n  0.10  0  <- current" in out
     assert "sounded most like: Bark" in out
     cli.main(["calibration", "--clear"])
@@ -301,7 +301,7 @@ def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
     db.close()
     assert cli.main(["calibration"]) == 0
     out = capsys.readouterr().out
-    assert "older version" in out and "  0.40  1\n" in out
+    assert "another version" in out and "  0.40  1\n" in out
 
     # Calibrating on top of it doesn't make the old rows right, and the log says so at the start.
     store = Store(path)
@@ -311,13 +311,14 @@ def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
     assert "calibration --clear" in caplog.text
     store.add_calibration(2000, 2001, 0.5, "Bark")
     cli.main(["calibration"])
-    assert "older version" in capsys.readouterr().out
+    assert "another version" in capsys.readouterr().out
 
+    # Clearing while that logger still runs is enough: what it stores from then on is right.
     cli.main(["calibration", "--clear"])
-    assert store.start_calibration(SCORING)
+    assert store.calibration_scoring() is None
     store.add_calibration(2000, 2001, 0.5, "Bark")
     cli.main(["calibration"])
-    assert "older version" not in capsys.readouterr().out
+    assert "another version" not in capsys.readouterr().out
 
     # And the next change to the scores shows in the same way.
     assert not store.start_calibration(SCORING + 1)
@@ -325,6 +326,7 @@ def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
 
     # Nothing is left to vouch for rows that an older barklog adds after this.
     cli.main(["calibration", "--clear"])
+    Store(path).add_calibration(3000, 3001, 0.5, "Bark")  # as one that never noted the scoring
     assert store.calibration_scoring() is None
 
 

@@ -92,8 +92,9 @@ def listen(
     trackers = Trackers(config)
     if calibrate and not store.start_calibration(SCORING):
         log.warning(
-            "calibration data from an older version of barklog is still stored. It scored sounds "
-            "differently, so the report will be wrong. Run `barklog calibration --clear` first"
+            "calibration data from another version of barklog is still stored. It scored sounds "
+            "differently, so the report will be wrong. Run `barklog calibration --clear`, also "
+            "while this is running"
         )
     clips = (
         ClipRecorder(config.clips_dir, config.detection.min_windows)

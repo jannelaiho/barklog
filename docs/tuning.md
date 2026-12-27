@@ -244,7 +244,8 @@ windows that need the second run, from `tools/evaluate_esp32.py` on ESC-50 and M
    already rules out a bark. The two "Dog" scores are
    multiplied and the square root taken. Most false alarms do well only once.
 2. A window that scores higher as the voice of another animal, such as a pig or a cat, counts as 0.
-   Frogs, insects and sounds that are no voice, such as hooves or wings, are not among them.
+   Frogs, insects, mice, snakes and whales are not among them, and neither are sounds that are no
+   voice: hooves, cowbells, wings and hissing.
 3. Two windows in a row have to reach the threshold. Because of that it can be low.
 
 The threshold and the way of combining the scores were chosen on other sounds than the ESC-50 table
@@ -275,7 +276,7 @@ without a dog, 1,927 of them animals. The script for this is not kept here, and 
 |---|---|---|
 | No step 2 | 113 | 2,064 |
 | As it was until now: any of 51 animal sounds | 74 | 1,961 |
-| **Now: without frogs, insects and sounds that are no voice** | **74** | **1,973** |
+| **Now: without the 18 named below** | **74** | **1,973** |
 | As it was, but the animal has to score 1.5 times higher | 79 | 1,983 |
 | Twice as high | 84 | 1,999 |
 | Three times as high | 91 | 2,018 |
@@ -284,11 +285,14 @@ without a dog, 1,927 of them animals. The script for this is not kept here, and 
 | Kept if "Bark" scores at least 0.3 times "Dog" | 77 | 1,976 |
 | Scored lower the more the animal wins, instead of 0 | 78 | 1,975 |
 
-- **Frogs, insects and sounds that are no voice** went out of the list, 18 of the 51. Taking them out
-  costs nothing here. The model hears them in steady noise, where they hid barks: of 175 dogs in white
-  noise 10 dB below the bark, 132 are found instead of 126. In the first table, the rows with rain and
+- **Frogs, insects, mice, snakes, whales, hooves, cowbells, wings and hissing** went out of the list,
+  18 of the 51. Taking them out costs nothing here. 11 of the 12 dogs gained in the table are in the
+  mixes with a frog or a cricket. What matters more is steady noise, where the model hears these
+  sounds and they hid barks: of 175 dogs in white noise 10 dB below the bark, 132 are found instead
+  of 126, and of 3,150 in nine kinds of steady noise 2,485 instead of 2,476. In the first table, the rows with rain and
   white noise gained up to 2 dogs each. Of 417 clips of frogs and insects alone, one is taken for a dog,
-  with step 2 or without. With one window in a row, which is not the default, it does cost a little:
+  with step 2 or without. The clips have no mice, snakes, whales or hooves alone, so for those it was
+  not measured. With one window in a row, which is not the default, it does cost a little:
   [the trial for small boards](esp32.md) counts 22.0 false alarms of 392 where it counted 21.5.
 - **Everything else trades one for the other:** about one more false alarm for every four barks gained.
   An animal alone is far more common than one that calls at the very moment the dog barks, and a dog

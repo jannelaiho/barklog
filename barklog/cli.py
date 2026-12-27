@@ -241,7 +241,7 @@ def cmd_calibration(args, config: Config) -> None:
         return
     if store.calibration_scoring() != SCORING:
         print(
-            "Some or all of this is from an older version of barklog, which scored sounds "
+            "Some or all of this is from another version of barklog, which scored sounds "
             "differently.\nThe numbers below are wrong for this version. Run `barklog calibration "
             "--clear` and calibrate again.\n"
         )

@@ -59,6 +59,7 @@ class Store:
         path.touch(mode=0o600)
         self.path = path
         self._inode = path.stat().st_ino
+        self._scoring: int | None = None  # of the calibration rows that this program adds
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.execute("PRAGMA secure_delete = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
@@ -182,12 +183,17 @@ class Store:
     def start_calibration(self, scoring: int) -> bool:
         """Note how the rows to come are scored. False if rows scored another way are still there:
         counting both kinds together gives wrong numbers."""
+        self._scoring = scoring
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if self.db.execute("SELECT 1 FROM calibration LIMIT 1").fetchone() is None:
-                self.db.execute("DELETE FROM calibration_scoring")
-                self.db.execute("INSERT INTO calibration_scoring VALUES (?)", (scoring,))
+            self._note_scoring()
         return self.calibration_scoring() == scoring
+
+    def _note_scoring(self) -> None:
+        """Only while there are no rows, so that the note is true of every row."""
+        if self.db.execute("SELECT 1 FROM calibration LIMIT 1").fetchone() is None:
+            self.db.execute("DELETE FROM calibration_scoring")
+            self.db.execute("INSERT INTO calibration_scoring VALUES (?)", (self._scoring,))
 
     def calibration_scoring(self) -> int | None:
         """None for rows from before barklog noted this, which were all scored in older ways."""
@@ -195,14 +201,23 @@ class Store:
         return row[0] if row else None
 
     def add_calibration(self, start: float, end: float, score: float, label: str) -> None:
-        self.db.execute("INSERT INTO calibration VALUES (?, ?, ?, ?)", (start, end, score, label))
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if self._scoring is not None:
+                # Again, because `barklog calibration --clear` may have run since the start.
+                self._note_scoring()
+            self.db.execute(
+                "INSERT INTO calibration VALUES (?, ?, ?, ?)", (start, end, score, label)
+            )
 
     def calibration(self) -> list[tuple[float, float, float, str]]:
         return self.db.execute("SELECT * FROM calibration ORDER BY start").fetchall()
 
     def clear_calibration(self) -> None:
-        self.db.execute("DELETE FROM calibration")
-        self.db.execute("DELETE FROM calibration_scoring")
+        with self.db:  # together, or a logger could add a row in between and keep the old note
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("DELETE FROM calibration")
+            self.db.execute("DELETE FROM calibration_scoring")
         # The write-ahead file may still hold the rows, and cannot be emptied mid-read.
         busy = self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
         if busy:
