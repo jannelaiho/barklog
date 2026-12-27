@@ -12,6 +12,7 @@ from barklog.capture import CaptureError, Decimator, Window, audio_file, microph
 from barklog.classify import (
     HOP,
     SAMPLE_RATE,
+    SCORING,
     WINDOW,
     Classifier,
     ModelError,
@@ -91,6 +92,8 @@ def labelled(classify, named):
     return scores
 
 
+# When a change makes one of these come out differently, raise SCORING in classify.py: calibration
+# data from before it no longer fits.
 @pytest.mark.parametrize(
     ("first", "second", "expected"),
     [
@@ -99,12 +102,22 @@ def labelled(classify, named):
         ({"Dog": 0.4, "Growling": 0.5}, {"Dog": 0.4}, 0.4),
         ({"Dog": 0.4, "Pig": 0.5}, {"Dog": 0.9}, 0),  # more like another animal
         ({"Dog": 0.4, "Pig": 0.3}, {"Dog": 0.4, "Pig": 0.9}, 0.4),
+        ({"Dog": 0.4, "Crow": 0.5}, {"Dog": 0.4}, 0),
+        # Rain sounds like these to the model, and nobody takes a frog for a dog.
+        ({"Dog": 0.4, "Frog": 0.5, "Insect": 0.6, "Hiss": 0.7}, {"Dog": 0.4}, 0.4),
     ],
 )
 def test_score_of_a_window(classify, monkeypatch, first, second, expected):
     hearings = [labelled(classify, first), labelled(classify, second)]
     monkeypatch.setattr(classify, "scores", lambda _: hearings.pop(0))
     assert classify(np.zeros(WINDOW, np.float32)).score == pytest.approx(expected)
+
+
+def test_the_tools_can_measure_without_the_rule_for_other_animals(classify, monkeypatch):
+    lenient = Classifier(other_animals=False)
+    hearings = [labelled(classify, {"Dog": 0.4, "Pig": 0.5}), labelled(classify, {"Dog": 0.4})]
+    monkeypatch.setattr(lenient, "scores", lambda _: hearings.pop(0))
+    assert lenient(np.zeros(WINDOW, np.float32)).score == pytest.approx(0.4)
 
 
 @pytest.mark.parametrize(
@@ -312,8 +325,10 @@ def test_save_clips_writes_one_playable_clip_per_bout(tmp_path, config, classify
 def test_calibration_rows_only_when_asked(tmp_path, config, classify):
     source = day_with_a_dog(tmp_path)
     assert run(config, audio_file(source), classify).calibration() == []
-    rows = run(config, audio_file(source), classify, calibrate=True).calibration()
+    store = run(config, audio_file(source), classify, calibrate=True)
+    rows = store.calibration()
     assert rows and all(r[2] >= 0.05 for r in rows)
+    assert store.calibration_scoring() == SCORING
 
 
 def test_bout_survives_a_crash(config, classify):

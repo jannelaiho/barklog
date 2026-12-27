@@ -9,8 +9,11 @@ import pytest
 
 from barklog import cli
 from barklog import config as configuration
+from barklog.classify import SCORING
 from barklog.config import ConfigError, Detection
+from barklog.daemon import listen
 from barklog.events import Bout
+from barklog.notify import Notifier
 from barklog.sounds import SOUNDS
 from barklog.store import Store, StoreError
 
@@ -221,11 +224,13 @@ def test_calibration_replay_matches_thresholds():
 
 def test_calibration_report(home, capsys):
     store = Store(configuration.Config().database)
+    assert store.start_calibration(SCORING)
     # Below the default threshold on purpose: the report is how you find out it is too high.
     store.add_calibration(1000, 1001, 0.07, "Bark")
     store.add_calibration(1000.5, 1001.5, 0.06, "Dog")
     cli.main(["calibration"])
     out = capsys.readouterr().out
+    assert "older version" not in out
     assert "  0.05  1\n  0.10  0  <- current" in out
     assert "sounded most like: Bark" in out
     cli.main(["calibration", "--clear"])
@@ -275,6 +280,52 @@ def test_only_one_logger_at_a_time(home):
     first.lock()
     with pytest.raises(StoreError):
         second.lock()
+
+
+OLD_CALIBRATION = """
+CREATE TABLE calibration (
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    score REAL NOT NULL,
+    top_label TEXT NOT NULL
+);
+INSERT INTO calibration VALUES (1000, 1001, 0.5, 'Bark'), (1000.5, 1001.5, 0.5, 'Bark');
+"""
+
+
+def test_calibration_data_from_an_older_version_says_so(home, capsys, caplog):
+    path = configuration.Config().database
+    path.parent.mkdir(parents=True)
+    db = old_log(path)
+    db.executescript(OLD_CALIBRATION)
+    db.close()
+    assert cli.main(["calibration"]) == 0
+    out = capsys.readouterr().out
+    assert "older version" in out and "  0.40  1\n" in out
+
+    # Calibrating on top of it doesn't make the old rows right, and the log says so at the start.
+    store = Store(path)
+    config = configuration.Config()
+    with caplog.at_level("WARNING"):
+        listen([], lambda _: None, config, store, Notifier(config), calibrate=True)
+    assert "calibration --clear" in caplog.text
+    store.add_calibration(2000, 2001, 0.5, "Bark")
+    cli.main(["calibration"])
+    assert "older version" in capsys.readouterr().out
+
+    cli.main(["calibration", "--clear"])
+    assert store.start_calibration(SCORING)
+    store.add_calibration(2000, 2001, 0.5, "Bark")
+    cli.main(["calibration"])
+    assert "older version" not in capsys.readouterr().out
+
+    # And the next change to the scores shows in the same way.
+    assert not store.start_calibration(SCORING + 1)
+    assert store.calibration_scoring() == SCORING
+
+    # Nothing is left to vouch for rows that an older barklog adds after this.
+    cli.main(["calibration", "--clear"])
+    assert store.calibration_scoring() is None
 
 
 def test_clear_calibration_admits_when_traces_remain(home, capsys):

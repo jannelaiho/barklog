@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS calibration (
     top_label TEXT NOT NULL
 );
 
+-- Which way of scoring those rows have: classify.SCORING when the first of them was stored.
+CREATE TABLE IF NOT EXISTS calibration_scoring (
+    version INTEGER NOT NULL
+);
+
 -- Daily digests sent, or being sent, so that a restart does not send one twice.
 CREATE TABLE IF NOT EXISTS digests (
     day TEXT NOT NULL,
@@ -174,6 +179,21 @@ class Store:
     def release_digest(self, day: str, target: str) -> None:
         self.db.execute("DELETE FROM digests WHERE day = ? AND target = ?", (day, target))
 
+    def start_calibration(self, scoring: int) -> bool:
+        """Note how the rows to come are scored. False if rows scored another way are still there:
+        counting both kinds together gives wrong numbers."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if self.db.execute("SELECT 1 FROM calibration LIMIT 1").fetchone() is None:
+                self.db.execute("DELETE FROM calibration_scoring")
+                self.db.execute("INSERT INTO calibration_scoring VALUES (?)", (scoring,))
+        return self.calibration_scoring() == scoring
+
+    def calibration_scoring(self) -> int | None:
+        """None for rows from before barklog noted this, which were all scored in older ways."""
+        row = self.db.execute("SELECT version FROM calibration_scoring").fetchone()
+        return row[0] if row else None
+
     def add_calibration(self, start: float, end: float, score: float, label: str) -> None:
         self.db.execute("INSERT INTO calibration VALUES (?, ?, ?, ?)", (start, end, score, label))
 
@@ -182,6 +202,7 @@ class Store:
 
     def clear_calibration(self) -> None:
         self.db.execute("DELETE FROM calibration")
+        self.db.execute("DELETE FROM calibration_scoring")
         # The write-ahead file may still hold the rows, and cannot be emptied mid-read.
         busy = self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
         if busy:
