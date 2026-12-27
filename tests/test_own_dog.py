@@ -1,6 +1,7 @@
 """Telling your own dog from another: the pure logic on made-up scores, then on real sound."""
 
 import json
+import os
 import random
 import shutil
 import sys
@@ -15,7 +16,7 @@ from barklog.classify import SAMPLE_RATE, WINDOW, ModelError, Result, download_m
 from barklog.config import Config, Detection, data_dir
 from barklog.daemon import listen
 from barklog.events import BARKING, OTHER_DOG, Bout, BoutTracker, Whose
-from barklog.own_dog import SCORES, OwnDog, check, learn, own_dog_path
+from barklog.own_dog import SCORES, LearningError, OwnDog, _fit, check, learn, own_dog_path
 from barklog.sounds import Trackers
 from barklog.store import Store
 
@@ -147,6 +148,18 @@ def test_the_side_with_more_recordings_has_no_advantage():
     assert np.mean([model(r).mean() < 0 for r in voices(4, -0.3, recordings=100)]) > 0.8
 
 
+def test_both_dogs_count_the_same_however_much_there_is_of_each():
+    own, others = voices(1, 0.3, recordings=5), voices(2, -0.3, recordings=60)
+    model, more = _fit(own, others), _fit(own * 12, others)
+    # The line goes through the middle of the two, and not near the one with more recordings.
+    mine, theirs = (np.mean([model(r).mean() for r in side]) for side in (own, others))
+    assert mine == pytest.approx(-theirs) and mine > 0.5
+    # Hearing the same recordings twelve times teaches almost nothing. It would change the weights
+    # by 18% if each window counted the same.
+    change = np.linalg.norm(more.weights - model.weights) / np.linalg.norm(model.weights)
+    assert change < 0.08
+
+
 def test_the_check_does_not_use_what_it_learned_from():
     # Two groups without any difference. Learning them by heart would look perfect.
     own, others = voices(1, 0, recordings=30), voices(2, 0, recordings=30)
@@ -229,6 +242,33 @@ def test_what_cannot_be_learned_is_not_saved(home, capsys):
     assert "not enough of the other dogs: 4 recordings" in learn_dog("few")
     assert "same folder" in learn_dog("mine")
     assert "cannot read the folder" in learn_dog("missing")
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="nothing is closed to root, or Windows"
+)
+def test_a_folder_that_can_be_listed_but_not_entered(tmp_path):
+    (tmp_path / "bark.wav").write_bytes(b"")
+    tmp_path.chmod(0o400)
+    try:
+        with pytest.raises(LearningError, match="cannot read the folder .*: Permission denied"):
+            cli.barks_in(tmp_path, None, 0.1)
+    finally:
+        tmp_path.chmod(0o700)
+
+
+def test_what_is_left_out_is_named(tmp_path, capsys):
+    try:
+        (tmp_path / "gone.wav").symlink_to(tmp_path / "missing.wav")
+    except OSError:
+        pytest.skip("Windows lets only some users make links")
+    assert cli.barks_in(tmp_path, None, 0.1) == []
+    out = capsys.readouterr().out
+    assert "Leaving out gone.wav: " in out and "the folders inside" not in out
+    (tmp_path / "older").mkdir()
+    cli.barks_in(tmp_path, None, 0.1)
+    out = capsys.readouterr().out
+    assert "Leaving out gone.wav: " in out and "Leaving out the folders inside" in out
 
 
 def test_saved_and_loaded(tmp_path):

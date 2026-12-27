@@ -6,6 +6,7 @@ import argparse
 import io
 import json
 import logging
+import os
 import signal
 import sqlite3
 import sys
@@ -294,11 +295,17 @@ def barks_in(folder: Path, classify: Classifier, threshold: float) -> list[np.nd
     name, which for saved clips is the order of time."""
     try:
         inside = sorted(p for p in folder.iterdir() if not p.name.startswith("."))
+        os.stat(os.path.join(folder, "."))  # some folders can be listed, but nothing in them opened
     except OSError as e:
         raise LearningError(f"cannot read the folder {folder}: {e.strerror}") from e
-    files = [p for p in inside if p.is_file()]
-    if len(files) < len(inside):
+    # Not Path.is_file(), which raises some errors, and different ones in each Python.
+    files = [p for p in inside if os.path.isfile(p)]
+    folders = [p for p in inside if os.path.isdir(p)]
+    if folders:
         print(f"Leaving out the folders inside {folder}.")
+    for path in inside:
+        if path not in files and path not in folders:
+            print(f"Leaving out {path.name}: not a file, or a link that can't be followed.")
     print(f"Listening to {plural(len(files), 'recording')} in {folder}.", flush=True)
     found = []
     for path in files:
