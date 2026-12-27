@@ -80,6 +80,7 @@ ExecStart=/home/you/.local/share/barklog/venv/bin/barklog run
 | | |
 |---|---|
 | `barklog today`, `barklog week` | what happened |
+| `barklog digest` | yesterday in one sentence, `--day 2026-12-24` for another day, `--json` for other programs |
 | `barklog run` | listen (the service does this) |
 | `barklog analyze FILE` | check a recording without logging it, `--started 08:30` for clock times |
 | `barklog run --calibrate`, then `barklog calibration` | pick a threshold from your own data |
@@ -91,6 +92,10 @@ ExecStart=/home/you/.local/share/barklog/venv/bin/barklog run
 All off until you set them in the [config file](config.example.toml).
 
 - **ntfy** and **webhook**: a push when a bout starts, at most one per 15 minutes.
+- **Daily digest**: set `digest_at = "08:00"` to also get yesterday in one sentence, by ntfy and
+  webhook: "Sat 26 Dec: Barked 3×, longest 4 min 10 s at 13:20, quiet otherwise." If barklog was
+  not listening for part of the day, it says for how long. If it can't be sent at that time, it is
+  tried again until midnight.
 - **MQTT**: each bout, while the broker is reachable, as JSON on `barklog/event` and as ON/OFF on `barklog/state`. Home
   Assistant finds the sensor by itself. Install with `pip install '.[mqtt]'`; `install.sh`
   already includes it.

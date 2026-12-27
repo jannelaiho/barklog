@@ -18,6 +18,7 @@ clips_dir = ""         # default ~/.local/share/barklog/clips
 ntfy_url = ""          # e.g. "https://ntfy.sh/a-long-random-topic-name"
 webhook_url = ""       # gets a JSON POST
 min_interval = 900     # at most one push per this many seconds
+digest_at = ""         # e.g. "08:00": also send one sentence about yesterday, once a day
 
 [mqtt]
 host = ""              # setting this turns MQTT on

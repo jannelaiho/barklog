@@ -4,7 +4,7 @@
   without a camera, a cloud or stored audio.
 - **First version does:** listen with a microphone, recognise barking on the device, log each
   bout, show today and the week, and send a notification if asked to.
-- **Version 1.0 adds:** a daily digest.
+- **Version 1.0 adds:** a daily digest, which is in place, and a month of real use.
 - **It leaves out on purpose:** video, accounts and cloud services. Telling dogs apart is an idea
   for later.
 - **We know it works when:** a month of logs from a real home answers the question, and the share
@@ -59,3 +59,6 @@ The order of work is in [issue 20](https://github.com/jannelaiho/barklog/issues/
   Listening at once and correcting the times later would lose no barks, but it means changing saved
   data, and a home without network at boot is rare. barklog waits itself, because systemd's own wait
   is off by default, holds up other programs too and would not say in the log what is wrong.
+- 2026-12-27: the daily digest covers yesterday, so it is about a whole day. It is marked as sent
+  before sending and tried again only if it certainly did not arrive. In a rare unclear case, such as
+  no answer from the server, one gets lost instead of arriving twice.

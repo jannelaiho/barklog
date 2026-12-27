@@ -11,6 +11,7 @@ import logging
 import queue
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -34,17 +35,17 @@ _opener = urllib.request.build_opener(_NoRedirect)
 
 
 def payload(event: str, bout: Bout) -> dict:
-    data = {"event": event, "start": _iso(bout.start), "peak": round(bout.peak, 3)}
+    data = {"event": event, "start": iso(bout.start), "peak": round(bout.peak, 3)}
     if event == "bout_ended":
         data |= {
-            "end": _iso(bout.end),
+            "end": iso(bout.end),
             "duration_s": round(bout.duration, 1),
             "bursts": bout.bursts,
         }
     return data
 
 
-def _iso(t: float) -> str:
+def iso(t: float) -> str:
     return datetime.fromtimestamp(t).astimezone().isoformat(timespec="seconds")
 
 
@@ -91,26 +92,31 @@ class Notifier:
             for request in self.requests(data):
                 self._send(request)
 
+    @property
+    def targets(self) -> list[str]:
+        urls = {"ntfy": self.config.ntfy_url, "webhook": self.config.webhook_url}
+        return [name for name, url in urls.items() if url]
+
     def requests(self, data: dict) -> list[urllib.request.Request]:
-        result = []
-        if self.config.ntfy_url:
-            clock = datetime.fromisoformat(data["start"]).strftime("%H:%M")
-            result.append(
-                urllib.request.Request(
-                    self.config.ntfy_url,
-                    data=f"Barking started at {clock}".encode(),
-                    headers={"Title": "Bark logger", "Tags": "dog"},
-                )
+        return [self.request(target, data) for target in self.targets]
+
+    def request(self, target: str, data: dict) -> urllib.request.Request:
+        if target == "ntfy":
+            if data["event"] == "digest":
+                text = data["text"]
+            else:
+                clock = datetime.fromisoformat(data["start"]).strftime("%H:%M")
+                text = f"Barking started at {clock}"
+            return urllib.request.Request(
+                self.config.ntfy_url,
+                data=text.encode(),
+                headers={"Title": "Bark logger", "Tags": "dog"},
             )
-        if self.config.webhook_url:
-            result.append(
-                urllib.request.Request(
-                    self.config.webhook_url,
-                    data=json.dumps(data).encode(),
-                    headers={"Content-Type": "application/json", "User-Agent": "barklog"},
-                )
-            )
-        return result
+        return urllib.request.Request(
+            self.config.webhook_url,
+            data=json.dumps(data).encode(),
+            headers={"Content-Type": "application/json", "User-Agent": "barklog"},
+        )
 
     def _send(self, request: urllib.request.Request) -> bool:
         error = None
@@ -124,6 +130,24 @@ class Notifier:
         # The URL may hold a secret topic or token, so only the host is logged.
         log.error("could not notify %s: %s", _host(request), error)
         return False
+
+    def send_once(self, target: str, data: dict) -> bool:
+        """One attempt. False only if the message certainly did not arrive, so that trying
+        again cannot deliver it twice."""
+        request = self.request(target, data)
+        error: Exception
+        try:
+            with _opener.open(request, timeout=10):
+                return True
+        except urllib.error.HTTPError as e:
+            error, refused = e, e.code < 500 or e.code == 503
+        except urllib.error.URLError as e:  # urllib's word for: no connection
+            error, refused = e, True
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            error, refused = e, False
+        ending = "will try again" if refused else "it may have arrived, so not trying again"
+        log.error("could not send the digest to %s: %s (%s)", _host(request), error, ending)
+        return not refused
 
     def send_test(self) -> list[tuple[str, bool]]:
         now = time.time()

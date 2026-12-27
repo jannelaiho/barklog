@@ -28,6 +28,12 @@ sound. If you run `barklog run` in a terminal yourself, it shows barks there.
   duration. Never audio. This does leave your home if the server is outside it. Topics on the
   public ntfy.sh server can be read by anyone who guesses the name, and a barking dog can hint
   that nobody is home: use a long random topic, or your own server.
+- **`digest_at`**: once a day, sends a summary of yesterday to ntfy and the webhook: the date,
+  whether it barked, and when and how long the longest bout was. If barklog missed part of the day,
+  also for how long. The webhook also gets how many seconds it barked and listened. This tells more
+  than a single push: a few of them in a row can show when your home is usually empty. Use a topic
+  that nobody can guess, or your own server. The log then also stores for which days a digest was
+  sent, and whether to ntfy or the webhook.
 - **`--calibrate`**: also stores the time, dog score and most likely sound label (such as
   "Speech" or "Music") of every moment that looked faintly like a dog. Delete it with
   `barklog calibration --clear`.

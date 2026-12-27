@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass, field, fields
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -50,6 +51,7 @@ class Notify:
     ntfy_url: str = ""  # e.g. https://ntfy.sh/some-long-random-topic
     webhook_url: str = ""
     min_interval: float = 900.0  # seconds between pushes
+    digest_at: str = ""  # local time like 08:00, empty = no daily digest
 
 
 @dataclass
@@ -90,6 +92,15 @@ class Config:
             raise ConfigError("detection.merge_gap must be at least 1 second")
         if self.notify.min_interval < 0:
             raise ConfigError("notify.min_interval must not be negative")
+        if self.notify.digest_at:
+            try:
+                # Not fromisoformat alone: it would also take 08 or 08:00:30.
+                at = datetime.strptime(self.notify.digest_at, "%H:%M")
+            except ValueError:
+                raise ConfigError("notify.digest_at must be a time like 08:00") from None
+            self.notify.digest_at = f"{at:%H:%M}"  # 8:00 is fine too
+            if not (self.notify.ntfy_url or self.notify.webhook_url):
+                raise ConfigError("notify.digest_at needs notify.ntfy_url or notify.webhook_url")
         for key in ("ntfy_url", "webhook_url"):
             # The URL may be secret, so the messages never repeat it.
             url = getattr(self.notify, key)
