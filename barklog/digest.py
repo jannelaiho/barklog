@@ -6,7 +6,6 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Container
-from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
 from .config import Config
@@ -19,7 +18,6 @@ log = logging.getLogger(__name__)
 
 # The service restarts in seconds and saves its log twice a minute. Don't report that as a gap.
 SMALLEST_GAP = 60
-LONGEST_BOUT = 86400  # none lasts a whole day, so look this far back for one that is still going
 CHECK_SECONDS = 30
 LONGEST_WAIT = 1800
 
@@ -30,8 +28,8 @@ def digest(store: Store, day: date, now: datetime, sounds: Container[str] | None
     since, until = day_bounds(day)
     so_far = now.timestamp() < until
     until = min(until, now.timestamp())
-    bouts = bouts_within(store.bouts(since - LONGEST_BOUT, until), since, until)
-    others = bouts_within(store.other_sounds(since - LONGEST_BOUT, until), since, until)
+    bouts = store.bouts(since, until)
+    others = store.other_sounds(since, until)
     others = [b for b in others if sounds is None or b.kind in sounds]
     listened = store.listened(since, until)
     gap = until - since - listened
@@ -51,15 +49,6 @@ def digest(store: Store, day: date, now: datetime, sounds: Container[str] | None
         "not_listened_s": round(gap),
         "text": f"{day:%a %d %b}: {sentence(bouts, others, listened, gap, so_far)}",
     }
-
-
-def bouts_within(bouts: list[Bout], since: float, until: float) -> list[Bout]:
-    """A bout over midnight counts on both days, each with its own part."""
-    return [
-        replace(b, start=max(b.start, since), end=min(b.end, until))
-        for b in bouts
-        if b.end > since and b.start < until
-    ]
 
 
 def by_kind(others: list[Bout]) -> dict[str, list[Bout]]:
@@ -198,6 +187,8 @@ def clock(t: float) -> str:
 
 
 def span(seconds: float) -> str:
+    if 0 < seconds < 1:
+        return "under 1 s"
     seconds = round(seconds)
     if seconds < 60:
         return f"{seconds} s"

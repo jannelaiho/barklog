@@ -1,6 +1,7 @@
 """Optional outputs: ntfy, webhook and MQTT. All off unless configured.
 
-Only the kind of sound, times, durations and scores are ever sent. Audio never reaches this module.
+Only the kind of sound, times, durations, bout counts and scores are ever sent.
+Audio never reaches this module.
 """
 
 from __future__ import annotations

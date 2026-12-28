@@ -9,10 +9,10 @@ import base64
 import hashlib
 import html
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
-from .digest import LONGEST_BOUT, SMALLEST_GAP, bouts_within, clock, day_bounds, sentence, span
+from .digest import SMALLEST_GAP, clock, day_bounds, sentence, span
 from .events import BARKING, Bout
 from .sounds import spoken
 from .store import Store
@@ -58,6 +58,15 @@ class HourTotal:
 
 def within(spans: list[Span], since: float, until: float) -> list[Span]:
     return [(max(a, since), min(b, until)) for a, b in spans if b > since and a < until]
+
+
+def bouts_within(bouts: list[Bout], since: float, until: float) -> list[Bout]:
+    """Split the log read for all views into the bouts for one day or hour."""
+    return [
+        replace(b, start=max(b.start, since), end=min(b.end, until))
+        for b in bouts
+        if b.end > since and b.start < until
+    ]
 
 
 def seconds(spans: list[Span]) -> float:
@@ -138,9 +147,9 @@ def page(store: Store, day: date, now: datetime, lan: bool) -> str:
     until = min(until, moment)
     first, _ = day_bounds(today - timedelta(days=DAYS - 1))
     # Read once for all views, so that they agree about a bout that lasts for days.
-    barking = store.bouts(min(since, first) - LONGEST_BOUT, moment)
+    barking = store.bouts(min(since, first), moment)
     bouts = bouts_within(barking, since, until)
-    others = bouts_within(store.other_sounds(since - LONGEST_BOUT, until), since, until)
+    others = store.other_sounds(since, until)
     everything = sorted(bouts + others, key=lambda b: b.start)
     listening = store.listening(since, until)
 

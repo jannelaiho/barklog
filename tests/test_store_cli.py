@@ -41,7 +41,9 @@ def test_store_round_trip_and_private_file(home):
     bout.end, bout.bursts = 110.0, 3
     store.update_bout(row, bout)
     assert store.bouts(0, 200) == [bout]
-    assert store.bouts(101, 200) == []
+    assert store.bouts(101, 105) == [Bout(101, 105, 0.5, 3)]
+    assert store.bouts(0, 100) == store.bouts(110, 200) == store.bouts(105, 105) == []
+    assert store.bouts(0, 200) == [bout]
     if sys.platform != "win32":  # there, access follows the folder, and the mode says nothing
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
@@ -165,6 +167,27 @@ def test_today_and_week_with_barks(home, capsys):
     cli.main(["week"])
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 7 and "Barked 2×" in lines[-1] and "Not listening" in lines[0]
+
+
+def test_today_and_week_split_barking_at_midnight(home, monkeypatch, capsys):
+    class Morning(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 27, 8)
+
+    monkeypatch.setattr(cli, "datetime", Morning)
+    midnight, _ = cli.day_bounds(Morning.now())
+    store = Store(configuration.Config().database)
+    store.add_bout(Bout(midnight - 600, midnight + 1800, 0.9))
+    store.close()
+    cli.main(["today"])
+    summary, detail = capsys.readouterr().out.splitlines()
+    assert "30 min in total, longest 30 min at 00:00" in summary
+    assert detail.startswith("  00:00") and "30 min" in detail
+    cli.main(["week"])
+    yesterday, today = capsys.readouterr().out.splitlines()[-2:]
+    assert "10 min in total, longest 10 min at 23:50" in yesterday
+    assert today.endswith(summary)
 
 
 def test_day_bounds_cover_the_whole_day():
