@@ -155,6 +155,22 @@ def test_barking_over_midnight_counts_on_both_days(store):
     assert sunday.endswith("Barked once, for 30 min at 00:00, quiet otherwise.")
 
 
+def test_a_fraction_of_a_second_after_midnight_is_not_zero(store):
+    listen(store, *day_bounds(DAY))
+    store.add_bout(Bout(at(0) - 2, at(0) + 0.25, 0.9))
+    assert "Barked once, for under 1 s at 00:00" in text(store)
+
+
+def test_a_bout_can_start_more_than_a_day_before_the_digest(store):
+    listen(store, *day_bounds(DAY))
+    start = at(0, day=DAY - timedelta(days=2))
+    store.add_bout(Bout(start, at(12), 0.9))
+    store.add_bout(Bout(start, at(1), 0.7, kind="howling"))
+    facts = digest(store, DAY, MORNING)
+    assert (facts["bouts"], facts["total_s"]) == (1, 12 * 3600)
+    assert facts["other_sounds"] == {"howling": {"bouts": 1, "total_s": 3600}}
+
+
 def test_today_so_far_does_not_count_the_rest_of_the_day_as_a_gap(store):
     listen(store, at(0), at(15))
     assert text(store, now=datetime(2026, 12, 26, 15)) == "Sat 26 Dec: Quiet so far."

@@ -137,10 +137,13 @@ class Store:
         return self._bouts("kind != ?", since, until)
 
     def _bouts(self, which: str, since: float, until: float) -> list[Bout]:
+        """Return the part of each bout inside the range, even if it started days earlier."""
+        if since >= until:
+            return []
         rows = self.db.execute(
-            "SELECT start, end, peak, bursts, kind FROM bouts"
-            f" WHERE {which} AND start >= ? AND start < ? ORDER BY start",
-            (BARKING, since, until),
+            "SELECT max(start, ?), min(end, ?), peak, bursts, kind FROM bouts"
+            f" WHERE {which} AND end > ? AND start < ? ORDER BY start",
+            (since, until, BARKING, since, until),
         )
         return [Bout(*row) for row in rows]
 
