@@ -474,3 +474,17 @@ def test_unwritable_clips_folder_does_not_stop_the_logger(config, classify, tmp_
     store = run(config, audio_file(day_with_a_dog(tmp_path), start=1000), classify)
     assert len(store.bouts(0, 1e10)) == 2
     assert "could not save a clip" in caplog.text and "bark-" not in caplog.text
+
+
+def test_failed_clip_write_leaves_no_partial_file_and_no_bark_time_in_log(tmp_path, monkeypatch, caplog):
+    def full_disk(path, samples):
+        Path(path).write_bytes(b"RIFF")  # cut off
+        raise OSError(28, "No space left on device", str(path))
+
+    monkeypatch.setattr("barklog.daemon.write_wav", full_disk)
+    recorder = ClipRecorder(tmp_path)
+    recorder.feed(Window(1000, np.full(WINDOW, 0.1, np.float32)))
+    recorder.started()
+    recorder.ended(Bout(1000, 1001, 0.9))
+    assert list(tmp_path.glob("bark-*.wav")) == []
+    assert "No space left" in caplog.text and "bark-" not in caplog.text

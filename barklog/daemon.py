@@ -69,6 +69,10 @@ class ClipRecorder:
         except OSError as e:
             # Keep listening. The file name holds the time of the bark, so leave it out.
             log.error("could not save a clip to %s: %s", self.folder, e.strerror)
+            try:
+                path.unlink(missing_ok=True)  # no empty or cut-off clip stays behind
+            except OSError:
+                pass
 
 
 def floors(config: Config, calibrate: bool = False) -> dict[str, float]:
