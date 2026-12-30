@@ -160,7 +160,8 @@ def list_devices() -> str:
         for i, d in enumerate(sd.query_devices())
         if d["max_input_channels"] > 0
     ]
-    return "\n".join(rows) or "No microphones found."
+    note = "A microphone in use can be missing from this list. Stop barklog, then run this again."
+    return "\n".join(rows or ["No microphones found."]) + "\n\n" + note
 
 
 def audio_file(

@@ -180,15 +180,27 @@ class MqttPublisher:
             raise RuntimeError("MQTT needs an extra package: pip install 'barklog[mqtt]'") from None
         self.config = config
         self._state = "OFF"
+        self._unreachable = False
         self._client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         if config.username:
             self._client.username_pw_set(config.username, config.password)
         self._client.will_set(f"{config.topic}/status", "offline", retain=True)
         self._client.on_connect = self._on_connect
+        self._client.on_connect_fail = self._on_connect_fail
         self._client.connect_async(config.host, config.port)
         self._client.loop_start()  # reconnects by itself
 
+    def _on_connect_fail(self, client, userdata) -> None:
+        if not self._unreachable:  # paho retries every few seconds: say it once
+            self._unreachable = True
+            log.error(
+                "MQTT broker %s:%s can't be reached; barklog keeps trying",
+                self.config.host,
+                self.config.port,
+            )
+
     def _on_connect(self, client, userdata, flags, reason, properties) -> None:
+        self._unreachable = False
         if reason.is_failure:
             log.error("MQTT broker refused the connection: %s", reason)
             return

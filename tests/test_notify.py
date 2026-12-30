@@ -156,3 +156,31 @@ def test_test_notify_never_touches_mqtt():
     config = Config()
     config.mqtt.host = "127.0.0.1"
     assert Notifier(config, mqtt=False)._mqtt is None
+
+
+def test_an_unreachable_mqtt_broker_is_logged_once(monkeypatch, caplog):
+    config = Config()
+    config.mqtt.host, config.mqtt.password = "broker.invalid", "hunter2"
+    monkeypatch.setattr(mqtt.Client, "connect_async", lambda *_: None)
+    monkeypatch.setattr(mqtt.Client, "loop_start", lambda _: None)
+    publisher = notify.MqttPublisher(config.mqtt)
+    for _ in range(3):
+        publisher._on_connect_fail(None, None)
+    assert [r.getMessage() for r in caplog.records].count("MQTT broker broker.invalid:1883 can't be reached; barklog keeps trying") == 1
+    assert "hunter2" not in caplog.text
+    assert publisher._client.on_connect_fail == publisher._on_connect_fail
+
+
+def test_devices_says_a_busy_microphone_can_be_missing(monkeypatch):
+    import sys
+    import types
+
+    sd = types.SimpleNamespace(
+        default=types.SimpleNamespace(device=[0, 0]),
+        query_devices=lambda: [{"name": "Mic", "max_input_channels": 1}],
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    from barklog.capture import list_devices
+
+    out = list_devices()
+    assert "Mic" in out and "in use can be missing" in out
