@@ -211,6 +211,15 @@ def _read(path: Path, on_loss: Callable[[], object]) -> Iterator[Block]:
     try:
         with path.open("rb") as f:
             wav = _wav_header(f)
+            if wav is None:
+                f.seek(0)
+                head = f.read(12)
+                if head[:4] in (b"RIFF", b"RF64", b"BW64") and head[8:] == b"WAVE":
+                    log.warning(
+                        "%s is a WAV file, but its header is damaged or cut short, so it cannot "
+                        "be read directly. Trying ffmpeg instead.",
+                        path,
+                    )
             endless = wav is None and _ogg_without_end(f)
             if wav:
                 if wav.size == 0:

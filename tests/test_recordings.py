@@ -689,3 +689,13 @@ def test_damage_next_to_a_wrong_timestamp_leaves_the_times_in_doubt(ffmpeg, capl
     code = "lasts(20); audio(bytes(4 * 160_000)); skip(90_000); audio(bytes(4 * 160_000))"
     list(audio_file(ffmpeg(f"{code}; say('[aac @ 0x1] [error] bad frame')")))
     assert "is lost" in caplog.text and "wrong time" in caplog.text
+
+
+def test_a_wav_with_a_damaged_header_says_why_ffmpeg_is_used(
+    tmp_path, ffmpeg, caplog, loud_is_a_bark
+):
+    ffmpeg("audio(bytes(4 * 16_000))")
+    path = tmp_path / "damaged.wav"
+    path.write_bytes(b"RIFF" + struct.pack("<I", 100) + b"WAVEfmt " + struct.pack("<I", 16) + b"\0" * 6)
+    assert cli.main(["analyze", str(path)]) == 0
+    assert "header is damaged" in caplog.text
